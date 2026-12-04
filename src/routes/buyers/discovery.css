@@ -330,3 +330,22 @@
   line-height: 1.1;
   font-variant-numeric: tabular-nums;
 }
+
+/* A page of results is a page, not the whole table: say how much is showing
+   out of how much there is, so the number on screen is never mistaken for
+   the number that exists. */
+.load-more {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  flex-wrap: wrap;
+  padding: var(--s-4);
+  border-top: 1px solid var(--c-border);
+}
+
+.load-more__count {
+  font-size: var(--fs-sm);
+  color: var(--c-text-secondary);
+  font-variant-numeric: tabular-nums;
+}

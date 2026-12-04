@@ -84,6 +84,44 @@ export type MailboxScan = {
    table is addressed loosely so a pending regeneration cannot break the build. */
 type Row = Record<string, unknown>;
 
+type QueryResult = {
+  data: unknown;
+  error: { message: string } | null;
+  count: number | null;
+};
+
+/**
+ * A deliberately small view of a PostgREST query.
+ *
+ * The real builder type is enormous, and the current client parses filter
+ * strings at the type level — `.or("email.ilike.*x*,company.ilike.*x*")`
+ * chained onto a table the generated types do not know about made the
+ * compiler run out of memory and die, rather than merely being slow.
+ *
+ * So the chain is typed by hand, once, with exactly the methods used here.
+ * It is less safe than the generated types would be and more honest than a
+ * build that cannot run: the shape of the result is still checked, and the
+ * column names were never checked by those types for this table anyway,
+ * since it is addressed with a cast.
+ */
+interface SenderQueryBuilder extends PromiseLike<QueryResult> {
+  eq(column: string, value: unknown): SenderQueryBuilder;
+  is(column: string, value: unknown): SenderQueryBuilder;
+  not(column: string, operator: string, value: unknown): SenderQueryBuilder;
+  contains(column: string, value: unknown): SenderQueryBuilder;
+  or(filters: string): SenderQueryBuilder;
+  order(column: string, options?: { ascending?: boolean }): SenderQueryBuilder;
+  range(from: number, to: number): PromiseLike<QueryResult>;
+}
+
+const sendersTable = () =>
+  supabase.from("discovered_senders" as never) as unknown as {
+    select(
+      columns: string,
+      options?: { count?: "exact" | "planned" | "estimated"; head?: boolean },
+    ): SenderQueryBuilder;
+  };
+
 const text = (value: unknown): string | undefined =>
   typeof value === "string" && value.length > 0 ? value : undefined;
 
@@ -171,32 +209,161 @@ export async function listMailboxScans(): Promise<MailboxScan[]> {
   }));
 }
 
+/* ------------------------------------------------------- browsing it -- */
+
 /**
- * PostgREST caps a response at 1,000 rows, so a plain select silently returns
- * a prefix of the table and every total on the screen is wrong. Paged
- * explicitly rather than by raising the server limit, which would only move
- * the cliff further out.
+ * Which senders to show.
+ *
+ * Every field here is applied by the database, not by the browser. That is
+ * the whole point of this type: the first version of these screens fetched
+ * the table and filtered it in memory, which worked at a few hundred rows
+ * and stopped working at thirty-eight thousand — about 25 MB over 39
+ * sequential requests before anything appeared, which reads as a hang.
  */
-export async function listDiscoveredSenders(): Promise<DiscoveredSender[]> {
-  const PAGE = 1000;
-  const rows: Row[] = [];
+export type SenderQuery = {
+  verdict?: Verdict | "all";
+  /** A country code, "all", or "__none" for senders whose country is unknown. */
+  country?: string;
+  /** Only senders this mailbox corresponded with. */
+  mailbox?: string;
+  search?: string;
+  undecidedOnly?: boolean;
+  limit?: number;
+  offset?: number;
+};
 
-  for (let from = 0; ; from += PAGE) {
-    const { data, error } = await supabase
-      .from("discovered_senders" as never)
-      .select("*")
-      .order("score", { ascending: false })
-      .order("email", { ascending: true })
-      .range(from, from + PAGE - 1);
+export type SenderPage = {
+  rows: DiscoveredSender[];
+  /** How many match the query in total, not how many were returned. */
+  total: number;
+};
 
-    if (error) throw new Error(`listDiscoveredSenders: ${error.message}`);
+/**
+ * PostgREST's `or` takes a comma-separated list of filters, so a needle
+ * containing a comma, a bracket or a quote would be read as syntax rather
+ * than as text. Stripped rather than escaped: these characters do not appear
+ * in an address or a company name worth searching for, and a search box
+ * should never be able to produce a request error.
+ */
+const searchable = (value: string) => value.trim().replace(/[,()"*\\]/g, " ").trim();
 
-    const page = (data ?? []) as Row[];
-    rows.push(...page);
-    if (page.length < PAGE) break;
+/** One page of senders, filtered and counted by the database. */
+export async function listDiscoveredSenders(query: SenderQuery = {}): Promise<SenderPage> {
+  const limit = query.limit ?? 100;
+  const offset = query.offset ?? 0;
+
+  /* `exact` so the screen can say "showing 100 of 2,471" rather than leaving
+     someone to guess whether there is more. It costs a second scan, which at
+     this size is milliseconds. */
+  let builder = sendersTable().select("*", { count: "exact" });
+
+  if (query.verdict && query.verdict !== "all") builder = builder.eq("verdict", query.verdict);
+  if (query.undecidedOnly) builder = builder.is("decision", null);
+  if (query.mailbox) builder = builder.contains("mailboxes", [query.mailbox]);
+
+  if (query.country === "__none") builder = builder.is("country_code", null);
+  else if (query.country && query.country !== "all") {
+    builder = builder.eq("country_code", query.country);
   }
 
-  return rows.map(toSender);
+  const needle = searchable(query.search ?? "");
+  if (needle) {
+    builder = builder.or(
+      ["email", "company", "contact_name", "designation"]
+        .map((column) => `${column}.ilike.*${needle}*`)
+        .join(","),
+    );
+  }
+
+  const { data, error, count } = await builder
+    .order("score", { ascending: false })
+    .order("email", { ascending: true })
+    .range(offset, offset + limit - 1);
+
+  if (error) throw new Error(`listDiscoveredSenders: ${error.message}`);
+
+  return { rows: ((data ?? []) as Row[]).map(toSender), total: count ?? 0 };
+}
+
+/* ---------------------------------------------------------- counting -- */
+
+export type DiscoveryTotals = {
+  total: number;
+  buyers: number;
+  review: number;
+  withCountry: number;
+  disputed: number;
+};
+
+/**
+ * The numbers on the Discovery tiles, counted in the database.
+ *
+ * Five head requests rather than one function call, deliberately: it needs
+ * no migration, so the screen is correct on any project the moment the code
+ * is deployed. Each is a count with a filter and no rows returned, which is
+ * milliseconds. `discovery_totals` in the matching migration does the same
+ * thing in one round trip, and is worth applying, but nothing depends on it.
+ */
+export async function discoveryTotals(mailbox?: string): Promise<DiscoveryTotals> {
+  /* Written out one filter at a time rather than through a helper that takes
+     a query builder and returns one. PostgREST's builder type is enormous,
+     and threading it through a higher-order function made the compiler run
+     out of memory outright. */
+  const count = async (column?: string, value?: string): Promise<number> => {
+    let builder = sendersTable().select("id", { count: "exact", head: true });
+
+    if (mailbox) builder = builder.contains("mailboxes", [mailbox]);
+    if (column === "verdict" && value) builder = builder.eq("verdict", value);
+    if (column === "has_country") builder = builder.not("country_code", "is", null);
+    if (column === "disputed") builder = builder.not("country_conflict", "is", null);
+
+    const { count: found, error } = await builder;
+    if (error) throw new Error(`discoveryTotals: ${error.message}`);
+    return found ?? 0;
+  };
+
+  const [total, buyers, review, withCountry, disputed] = await Promise.all([
+    count(),
+    count("verdict", "buyer"),
+    count("verdict", "review"),
+    count("has_country"),
+    count("disputed"),
+  ]);
+
+  return { total, buyers, review, withCountry, disputed };
+}
+
+export type CountryCount = { code: string; senders: number };
+
+/**
+ * The countries present, busiest first, for the filter dropdown.
+ *
+ * The list has to describe the whole table rather than the page on screen,
+ * or the filter offers only the countries already visible — useless exactly
+ * when the list is too long to read. That needs a grouped count, which
+ * PostgREST will not do, so it comes from a database function.
+ *
+ * Returns nothing if that function has not been created yet. The caller
+ * falls back to the countries in the rows it has; the screen is a little
+ * poorer and still works.
+ */
+export async function discoveryCountries(mailbox?: string): Promise<CountryCount[]> {
+  const client = supabase as unknown as {
+    rpc(
+      name: string,
+      args: Record<string, unknown>,
+    ): PromiseLike<{ data: unknown; error: { message: string } | null }>;
+  };
+
+  const { data, error } = await client.rpc("discovery_countries", {
+    p_mailbox: mailbox ?? null,
+  });
+
+  if (error || !Array.isArray(data)) return [];
+
+  return (data as Row[])
+    .map((row) => ({ code: String(row.country_code), senders: Number(row.senders ?? 0) }))
+    .filter((row) => row.code.length > 0);
 }
 
 /**

@@ -6,8 +6,17 @@ import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { StatTile } from "../../components/ui/StatTile";
 import { countryName } from "../../lib/domain/countries";
-import { decideSender, listDiscoveredSenders } from "../../lib/domain/discovery";
-import type { DiscoveredSender } from "../../lib/domain/discovery";
+import {
+  decideSender,
+  discoveryCountries,
+  discoveryTotals,
+  listDiscoveredSenders,
+} from "../../lib/domain/discovery";
+import type {
+  CountryCount,
+  DiscoveredSender,
+  DiscoveryTotals,
+} from "../../lib/domain/discovery";
 import type { Verdict } from "../../lib/ingestion/types";
 import "../../styles/table.css";
 import "./discovery.css";
@@ -34,73 +43,118 @@ const CONFIDENCE_LABEL: Record<string, string> = {
 
 type Filter = Verdict | "all";
 
+/* One screenful and a bit. Enough that scrolling finds more before the
+   button is needed, small enough that the first paint is immediate. */
+const PAGE = 100;
+
 export function Discovery() {
   const [senders, setSenders] = useState<DiscoveredSender[]>([]);
+  const [matching, setMatching] = useState(0);
+  const [totals, setTotals] = useState<DiscoveryTotals>();
+  const [countries, setCountries] = useState<CountryCount[]>([]);
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [filter, setFilter] = useState<Filter>("buyer");
   const [country, setCountry] = useState("all");
   const [search, setSearch] = useState("");
   const [expanded, setExpanded] = useState<string>();
   const [undecidedOnly, setUndecidedOnly] = useState(true);
 
+  /* The tiles and the country list describe the whole table, so they are
+     fetched once and do not change as the filters do. */
   useEffect(() => {
-    /* Guarded so a result arriving after the screen is left cannot set state
-       on an unmounted component. */
     let live = true;
 
-    listDiscoveredSenders()
-      .then((rows) => {
-        if (live) setSenders(rows);
+    void discoveryTotals()
+      .then((counts) => {
+        if (live) setTotals(counts);
       })
       .catch((cause: Error) => {
         if (live) setError(cause.message);
-      })
-      .finally(() => {
-        if (live) setLoading(false);
       });
+
+    void discoveryCountries().then((rows) => {
+      if (live) setCountries(rows);
+    });
 
     return () => {
       live = false;
     };
   }, []);
 
-  const totals = useMemo(() => {
-    const byVerdict = { buyer: 0, review: 0, not_buyer: 0 };
-    let withCountry = 0;
-    let disputed = 0;
-    for (const sender of senders) {
-      byVerdict[sender.verdict] += 1;
-      if (sender.countryCode) withCountry += 1;
-      if (sender.countryConflict) disputed += 1;
-    }
-    return { byVerdict, withCountry, disputed, total: senders.length };
-  }, [senders]);
+  /* Typing re-queries the database, so it waits for a pause rather than
+     firing a request per keystroke. */
+  const [debounced, setDebounced] = useState("");
 
-  const countries = useMemo(() => {
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(search), 300);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  useEffect(() => {
+    let live = true;
+
+    const run = async () => {
+      setLoading(true);
+      try {
+        const page = await listDiscoveredSenders({
+          verdict: filter,
+          country,
+          search: debounced,
+          undecidedOnly,
+          limit: PAGE,
+        });
+        if (!live) return;
+        setSenders(page.rows);
+        setMatching(page.total);
+      } catch (cause: unknown) {
+        if (live) setError(cause instanceof Error ? cause.message : String(cause));
+      } finally {
+        if (live) setLoading(false);
+      }
+    };
+
+    void run();
+
+    return () => {
+      live = false;
+    };
+  }, [filter, country, debounced, undecidedOnly]);
+
+  const loadMore = async () => {
+    setLoadingMore(true);
+    try {
+      const page = await listDiscoveredSenders({
+        verdict: filter,
+        country,
+        search: debounced,
+        undecidedOnly,
+        limit: PAGE,
+        offset: senders.length,
+      });
+      setSenders((rows) => [...rows, ...page.rows]);
+      setMatching(page.total);
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  /* If the country function has not been created yet, the dropdown falls
+     back to the countries in the rows on screen — poorer, but not broken. */
+  const countryOptions = useMemo(() => {
+    if (countries.length > 0) return countries;
     const counts = new Map<string, number>();
     for (const sender of senders) {
       if (!sender.countryCode) continue;
       counts.set(sender.countryCode, (counts.get(sender.countryCode) ?? 0) + 1);
     }
-    return [...counts].sort((a, b) => b[1] - a[1]);
-  }, [senders]);
-
-  const visible = useMemo(() => {
-    const needle = search.trim().toLowerCase();
-    return senders.filter((sender) => {
-      if (filter !== "all" && sender.verdict !== filter) return false;
-      if (undecidedOnly && sender.decision) return false;
-      if (country === "__none" && sender.countryCode) return false;
-      if (country !== "all" && country !== "__none" && sender.countryCode !== country) return false;
-      if (!needle) return true;
-      return [sender.email, sender.company, sender.name, sender.designation]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase()
-        .includes(needle);
-    });
-  }, [senders, filter, country, search, undecidedOnly]);
+    return [...counts]
+      .map(([code, senderCount]) => ({ code, senders: senderCount }))
+      .sort((a, b) => b.senders - a.senders);
+  }, [countries, senders]);
 
   const decide = async (sender: DiscoveredSender, decision: "accepted" | "rejected") => {
     /* Toggling the same decision clears it, so a misclick is one click to undo. */
@@ -143,36 +197,44 @@ export function Discovery() {
         <StatTile
           icon={Inbox}
           label="Analysed"
-          value={totals.total}
-          caption="senders in the ERP mailbox"
+          value={totals ? totals.total.toLocaleString() : "…"}
+          caption="senders in the scanned mailboxes"
           tone="blue"
         />
         <StatTile
           icon={ShieldCheck}
           label="Look like buyers"
-          value={totals.byVerdict.buyer}
+          value={totals ? totals.buyers.toLocaleString() : "…"}
           caption="score 8 or above"
           tone="green"
         />
         <StatTile
           icon={AlertTriangle}
           label="Need review"
-          value={totals.byVerdict.review}
+          value={totals ? totals.review.toLocaleString() : "…"}
           caption="a person has to decide"
           tone="amber"
         />
         <StatTile
           icon={Globe2}
           label="Country found"
-          value={`${totals.withCountry} / ${totals.total}`}
-          caption={`${totals.disputed} disputed`}
+          value={
+            totals
+              ? `${totals.withCountry.toLocaleString()} / ${totals.total.toLocaleString()}`
+              : "…"
+          }
+          caption={totals ? `${totals.disputed.toLocaleString()} disputed` : ""}
           tone="teal"
         />
       </div>
 
       <Card
         title="Discovered correspondents"
-        action={<Badge tone={visible.length ? "green" : "neutral"}>{visible.length}</Badge>}
+        action={
+          <Badge tone={matching ? "green" : "neutral"}>
+            {loading ? "…" : matching.toLocaleString()}
+          </Badge>
+        }
         flushBody
       >
         <div className="filter-bar">
@@ -202,9 +264,9 @@ export function Discovery() {
             aria-label="Filter by country"
           >
             <option value="all">All countries</option>
-            {countries.map(([code, count]) => (
-              <option key={code} value={code}>
-                {countryName(code)} ({count})
+            {countryOptions.map((option) => (
+              <option key={option.code} value={option.code}>
+                {countryName(option.code)} ({option.senders.toLocaleString()})
               </option>
             ))}
             <option value="__none">Country unknown</option>
@@ -221,7 +283,7 @@ export function Discovery() {
 
         {loading ? (
           <EmptyState icon={Inbox} title="Loading" hint="Reading the discovery table." />
-        ) : visible.length === 0 ? (
+        ) : senders.length === 0 ? (
           <EmptyState
             icon={Inbox}
             title="Nothing matches these filters"
@@ -241,7 +303,7 @@ export function Discovery() {
                 </tr>
               </thead>
               <tbody>
-                {visible.map((sender) => {
+                {senders.map((sender) => {
                   const open = expanded === sender.id;
                   return (
                     <Fragment key={sender.id}>
@@ -389,6 +451,17 @@ export function Discovery() {
                 })}
               </tbody>
             </table>
+
+            {senders.length < matching && (
+              <div className="load-more">
+                <span className="load-more__count">
+                  Showing {senders.length.toLocaleString()} of {matching.toLocaleString()}
+                </span>
+                <Button onClick={() => void loadMore()} disabled={loadingMore}>
+                  {loadingMore ? "Loading…" : `Load ${Math.min(PAGE, matching - senders.length)} more`}
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </Card>

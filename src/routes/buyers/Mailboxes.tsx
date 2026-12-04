@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowLeft, Globe2, Inbox, Mail, Phone, User } from "lucide-react";
 import { Card } from "../../components/ui/Card";
 import { Badge } from "../../components/ui/Badge";
@@ -13,6 +13,7 @@ import {
 } from "../../lib/domain/discovery";
 import type { DiscoveredSender, MailboxScan, MailboxSummary } from "../../lib/domain/discovery";
 import type { Verdict } from "../../lib/ingestion/types";
+import { Button } from "../../components/ui/Button";
 import { ScanProgress } from "./ScanProgress";
 import "../../styles/table.css";
 import "./discovery.css";
@@ -37,6 +38,10 @@ const personOf = (mailbox: string) => {
 
 const DAY = (value?: string) => (value ? value.slice(0, 10) : "—");
 
+/* One page of a mailbox's senders. The busiest mailbox here contributed
+   nearly 33,000, so the list is paged rather than fetched whole. */
+const PAGE = 100;
+
 export function Mailboxes() {
   const [boxes, setBoxes] = useState<MailboxSummary[]>([]);
   const [senders, setSenders] = useState<DiscoveredSender[]>([]);
@@ -47,25 +52,36 @@ export function Mailboxes() {
   const [open, setOpen] = useState<string>();
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(true);
+  const [listing, setListing] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  /** How many senders this mailbox has matching the filters, not how many loaded. */
+  const [matching, setMatching] = useState(0);
+  /** Bumped when a scan finishes, to re-read the open mailbox's list. */
+  const [reloadToken, setReloadToken] = useState(0);
 
   /* Filters for the list inside one mailbox. */
   const [filter, setFilter] = useState<Verdict | "all">("all");
   const [search, setSearch] = useState("");
+  const [debounced, setDebounced] = useState("");
+
+  /* Typing now reaches the database, so it waits for a pause in it. */
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(search), 300);
+    return () => clearTimeout(timer);
+  }, [search]);
 
   useEffect(() => {
     let live = true;
 
     Promise.all([
       listMailboxes(),
-      listDiscoveredSenders(),
       /* Progress is an extra, not the page: if it cannot be read, the buyers
          should still show rather than the whole page turning into an error. */
       listMailboxScans().catch((): MailboxScan[] => []),
     ])
-      .then(([summaries, rows, progress]) => {
+      .then(([summaries, progress]) => {
         if (!live) return;
         setBoxes(summaries);
-        setSenders(rows);
         setScans(progress);
         setNow(Date.now());
       })
@@ -97,9 +113,9 @@ export function Mailboxes() {
           /* The buyers are only written when a scan finishes, so that moment
              is when the lists have changed and need fetching again. */
           if (!progress.some(isActive)) {
-            const [summaries, rows] = await Promise.all([listMailboxes(), listDiscoveredSenders()]);
-            setBoxes(summaries);
-            setSenders(rows);
+            setBoxes(await listMailboxes());
+            /* Re-runs the open mailbox's query, if one is open. */
+            setReloadToken((token) => token + 1);
           }
         })
         .catch(() => {
@@ -111,29 +127,72 @@ export function Mailboxes() {
     return () => clearInterval(timer);
   }, [anyActive]);
 
-  /* Senders are fetched once and filtered here rather than re-queried per
-     mailbox: the whole table is already in memory for the Discovery page,
-     and a round trip per click would make the list feel slower than it is. */
-  const inMailbox = useMemo(
-    () => (open ? senders.filter((row) => row.mailboxes.includes(open)) : []),
-    [senders, open],
-  );
+  /**
+   * The senders of the open mailbox, fetched when one is opened.
+   *
+   * An earlier version read the whole table once and filtered it here, on
+   * the reasoning that Discovery had already loaded it and a round trip per
+   * click would feel slower. That held at a few hundred rows. At thirty-eight
+   * thousand it meant 25 MB over 39 requests before this page showed
+   * anything, which is not slower than a round trip — it is a page that
+   * looks broken. The database does the filtering now.
+   */
+  useEffect(() => {
+    let live = true;
 
-  const rows = useMemo(
-    () =>
-      inMailbox
-        .filter((row) => (filter === "all" ? true : row.verdict === filter))
-        .filter((row) => {
-          if (!search) return true;
-          const needle = search.toLowerCase();
-          return [row.email, row.name, row.company, row.countryCode]
-            .filter(Boolean)
-            .join(" ")
-            .toLowerCase()
-            .includes(needle);
-        }),
-    [inMailbox, filter, search],
-  );
+    const run = async () => {
+      if (!open) {
+        setSenders([]);
+        setMatching(0);
+        return;
+      }
+
+      setListing(true);
+      try {
+        const page = await listDiscoveredSenders({
+          mailbox: open,
+          verdict: filter,
+          search: debounced,
+          limit: PAGE,
+        });
+        if (!live) return;
+        setSenders(page.rows);
+        setMatching(page.total);
+      } catch (cause: unknown) {
+        if (live) setError(cause instanceof Error ? cause.message : String(cause));
+      } finally {
+        if (live) setListing(false);
+      }
+    };
+
+    void run();
+
+    return () => {
+      live = false;
+    };
+  }, [open, filter, debounced, reloadToken]);
+
+  const loadMore = async () => {
+    if (!open) return;
+    setLoadingMore(true);
+    try {
+      const page = await listDiscoveredSenders({
+        mailbox: open,
+        verdict: filter,
+        search: debounced,
+        limit: PAGE,
+        offset: senders.length,
+      });
+      setSenders((rows) => [...rows, ...page.rows]);
+      setMatching(page.total);
+    } catch (cause: unknown) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const rows = senders;
 
   /* One card per mailbox that has either buyers saved or a scan under way.
      A mailbox mid-scan has no buyers yet, so it would otherwise be invisible
@@ -257,7 +316,7 @@ export function Mailboxes() {
             </button>
           ))}
           <span className="toolbar__count">
-            {rows.length.toLocaleString()} of {inMailbox.length.toLocaleString()}
+            {listing ? "…" : `${rows.length.toLocaleString()} of ${matching.toLocaleString()}`}
           </span>
         </div>
 
@@ -316,6 +375,19 @@ export function Mailboxes() {
                   ))}
                 </tbody>
               </table>
+
+              {rows.length < matching && (
+                <div className="load-more">
+                  <span className="load-more__count">
+                    Showing {rows.length.toLocaleString()} of {matching.toLocaleString()}
+                  </span>
+                  <Button onClick={() => void loadMore()} disabled={loadingMore}>
+                    {loadingMore
+                      ? "Loading…"
+                      : `Load ${Math.min(PAGE, matching - rows.length)} more`}
+                  </Button>
+                </div>
+              )}
             </div>
           )}
         </Card>
