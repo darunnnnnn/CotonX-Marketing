@@ -240,12 +240,28 @@ export type AudienceFilter = {
   excludeIds?: Id[];
 };
 
+/**
+ * Where a new audience starts.
+ *
+ * `verifiedOnly` is false, which looks like the laxer default and is the
+ * safer one. An unapproved contact cannot be mailed either way —
+ * contactability is checked separately and blocks them. The difference is
+ * only whether they are *visible*: with this on they are filtered out before
+ * the block is reached, so a database where nobody is approved yet shows "0
+ * will receive this" and no reason at all. With it off they appear greyed
+ * out, labelled "not verified yet", and can be approved on the spot.
+ *
+ * Which is the module's own rule: a contact who is blocked should say so
+ * rather than silently vanish, or the count on screen never reconciles with
+ * the count in the database and the person building the send stops trusting
+ * the tool.
+ */
 export const EMPTY_AUDIENCE: AudienceFilter = {
   countryCodes: [],
   statuses: [],
   rolePriorities: [],
   industries: [],
-  verifiedOnly: true,
+  verifiedOnly: false,
   buyingRolesOnly: false,
 };
 

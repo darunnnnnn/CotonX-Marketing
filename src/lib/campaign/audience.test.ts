@@ -125,6 +125,25 @@ describe("resolveAudience", () => {
     expect(audience.recipients).toHaveLength(0);
   });
 
+  it("shows an unapproved contact as held back rather than hiding them", () => {
+    /* The default filter must not drop unapproved contacts before the block
+       is reached. A database built from mailbox history arrives with nobody
+       approved, and filtering them out would show "0 will receive this" with
+       no reason given and no way to act on it — which is both unhelpful and
+       the exact state that makes someone stop trusting the count. */
+    const audience = resolveAudience(
+      { ...EMPTY_AUDIENCE },
+      [contact({ id: "c-9", email: "new@demirtekstil.com", verified: false })],
+      [company()],
+    );
+
+    expect(audience.rows).toHaveLength(1);
+    expect(audience.rows[0].blocked).toBe("unverified");
+    expect(audience.blockedTally.unverified).toBe(1);
+    /* Visible, but still not mailable: the block is what prevents the send. */
+    expect(audience.recipients).toHaveLength(0);
+  });
+
   it("filters on buying role, industry and quiet period", () => {
     const now = Date.parse("2026-11-12T00:00:00.000Z");
     const contacts = [
