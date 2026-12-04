@@ -93,6 +93,13 @@ export function BroadcastBuilder() {
     [broadcast.audience, contacts, companies, suppressions],
   );
 
+  /* Approving contacts for sending changes rows this screen is holding in
+     memory, so it has to re-read them. Only the contacts: approving cannot
+     change a company or a suppression. */
+  const reloadContacts = useCallback(async () => {
+    setContacts(await repo.listContacts());
+  }, []);
+
   const patch = useCallback((changes: Partial<Broadcast>) => {
     setBroadcast((current) => ({ ...current, ...changes }));
     setSavedAt(null);
@@ -199,6 +206,7 @@ export function BroadcastBuilder() {
           companies={companies}
           contacts={contacts}
           onChange={patch}
+          onContactsChanged={reloadContacts}
           onNext={() => setStep(1)}
         />
       )}

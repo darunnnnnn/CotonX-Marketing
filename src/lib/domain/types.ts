@@ -249,6 +249,23 @@ export const EMPTY_AUDIENCE: AudienceFilter = {
   buyingRolesOnly: false,
 };
 
+/**
+ * The two routes out of the building, chosen per broadcast.
+ *
+ * Not a global setting, because the right answer depends on the audience.
+ * `gmail` sends as a real cotonex.com mailbox through the service account's
+ * domain-wide delegation — best for people who already know us, since the
+ * message comes from the address they have always replied to. `resend` sends
+ * through a verified subdomain over an API — best for volume, and it keeps a
+ * spam complaint away from the domain the business runs its live mail on.
+ */
+export type SendProvider = "resend" | "gmail";
+
+export const SEND_PROVIDER_LABELS: Record<SendProvider, string> = {
+  resend: "Resend (sending subdomain)",
+  gmail: "Gmail (one of our mailboxes)",
+};
+
 export type Broadcast = {
   id: Id;
   name: string;
@@ -260,6 +277,10 @@ export type Broadcast = {
   replyTo?: string;
   status: BroadcastStatus;
   channel: Channel;
+  /** How it is sent. Undefined on a draft nobody has decided about yet. */
+  provider?: SendProvider;
+  /** The mailbox a Gmail send goes out as. Ignored by Resend. */
+  sendingMailbox?: string;
   audience: AudienceFilter;
   /** Spread the send across each country's working hours instead of all at once. */
   respectSendWindow: boolean;

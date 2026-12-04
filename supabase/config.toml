@@ -386,6 +386,17 @@ deno_version = 2
 # [edge_runtime.secrets]
 # secret_key = "env(SECRET_VALUE)"
 
+# Opens, clicks and unsubscribes are requested by a buyer's mail client, which
+# has no JWT and never will. The recipient id in the path is a random UUID, and
+# every route does one harmless thing to one row; nothing can be read back.
+[functions.broadcast-track]
+verify_jwt = false
+
+# Resend authenticates its webhooks with a Svix signature rather than a JWT.
+# The function verifies that signature itself and accepts nothing without it.
+[functions.broadcast-events]
+verify_jwt = false
+
 [analytics]
 enabled = true
 port = 54327

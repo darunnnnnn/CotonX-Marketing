@@ -43,13 +43,26 @@ export const MERGE_TAGS: MergeTag[] = [
 const KNOWN_TAGS = new Set(MERGE_TAGS.map((item) => item.tag));
 
 /**
+ * The least a contact has to be for a message to be addressed to them.
+ *
+ * Narrower than Contact on purpose: the send worker fetches these four
+ * columns for a batch of fifty recipients rather than whole records for
+ * thirty thousand, and the type is what makes that safe instead of a cast.
+ */
+export type MergeContact = Pick<Contact, "name" | "email" | "designation" | "roleCategory">;
+export type MergeCompany = Pick<Company, "name" | "country">;
+
+/**
  * Values for one contact.
  *
  * Every fallback is a complete, sendable phrase rather than an empty string.
  * "Hi ," reaching a buyer is worse than a slightly generic greeting, and with
  * a database built from mailbox history a missing first name is common.
  */
-export function mergeValues(contact: Contact, company?: Company): Record<string, string> {
+export function mergeValues(
+  contact: MergeContact,
+  company?: MergeCompany,
+): Record<string, string> {
   const name = contact.name?.trim();
   return {
     first_name: name?.split(/\s+/)[0] ?? "there",
@@ -68,8 +81,8 @@ export function fillTags(text: string, values: Record<string, string>): string {
 
 export function renderMessage(
   broadcast: Pick<Broadcast, "subject" | "body" | "preheader">,
-  contact: Contact,
-  company?: Company,
+  contact: MergeContact,
+  company?: MergeCompany,
 ): { subject: string; body: string; preheader?: string } {
   const values = mergeValues(contact, company);
   return {

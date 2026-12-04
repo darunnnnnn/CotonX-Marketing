@@ -570,3 +570,124 @@
     transform: rotate(360deg);
   }
 }
+
+/* ---------------------------------------------------------------- routes --
+   The two ways a broadcast can leave the building, side by side. Cards
+   rather than a dropdown because the difference between them is a paragraph,
+   not a word, and it is a difference worth reading before choosing. */
+
+.route-choice {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: var(--s-3);
+}
+
+.route {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-4);
+  text-align: left;
+  font: inherit;
+  color: var(--c-text);
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-lg);
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease;
+}
+
+.route:hover:not(:disabled) {
+  border-color: var(--c-border-strong);
+  background: var(--c-surface-hover);
+}
+
+.route:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+/* The chosen route is marked with a border and a ring rather than a filled
+   background: the body text inside has to stay comfortably readable. */
+.route--chosen {
+  border-color: var(--c-brand-500);
+  box-shadow: 0 0 0 1px var(--c-brand-500) inset;
+}
+
+.route__head {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  flex-wrap: wrap;
+}
+
+.route__icon {
+  display: grid;
+  place-items: center;
+  color: var(--c-brand-700);
+}
+
+.route__title {
+  font-weight: 600;
+  margin-right: auto;
+}
+
+.route__body {
+  font-size: var(--fs-sm);
+  line-height: 1.55;
+  color: var(--c-text-secondary);
+}
+
+/* -------------------------------------------------------------- approval --
+   Clearing the "nobody has approved these yet" block, which is the state a
+   database built from mailbox history arrives in. Deliberately not a quiet
+   one-click affair: it decides who thirty thousand emails can reach. */
+
+.approve {
+  margin-top: var(--s-4);
+  padding-top: var(--s-4);
+  border-top: 1px solid var(--c-border);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+
+.approve__text {
+  display: flex;
+  gap: var(--s-2);
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.55;
+  color: var(--c-text-secondary);
+}
+
+.approve__text svg {
+  flex: none;
+  margin-top: 0.2em;
+  color: var(--c-brand-700);
+}
+
+.approve__row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  flex-wrap: wrap;
+}
+
+.approve__ask {
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  margin-right: auto;
+}
+
+.approve__error {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--c-danger);
+}
+
+.approve__done {
+  margin: var(--s-3) 0 0;
+  font-size: var(--fs-sm);
+  color: var(--c-success);
+}

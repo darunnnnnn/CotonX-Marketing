@@ -225,6 +225,31 @@ export const supabaseRepo: Repository = {
     return data ? toContact(data) : undefined;
   },
 
+  async verifyContacts(ids) {
+    if (ids.length === 0) return 0;
+
+    /* Chunked because the id list travels in the URL of a PostgREST request,
+       and a few thousand UUIDs is past what any proxy will carry. Already
+       approved rows are excluded by the filter rather than by reading first,
+       so the count returned is of rows this call actually changed. */
+    const CHUNK = 200;
+    let changed = 0;
+
+    for (let from = 0; from < ids.length; from += CHUNK) {
+      const { data, error } = await supabase
+        .from("contacts")
+        .update({ verified: true })
+        .in("id", ids.slice(from, from + CHUNK))
+        .eq("verified", false)
+        .select("id");
+
+      if (error) throw new Error(`verifyContacts: ${error.message}`);
+      changed += data?.length ?? 0;
+    }
+
+    return changed;
+  },
+
   async addContacts(contacts) {
     if (contacts.length === 0) return;
     const rows = contacts.map((contact) => ({

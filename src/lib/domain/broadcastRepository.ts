@@ -24,6 +24,7 @@ import type {
   Channel,
   Id,
   RecipientStatus,
+  SendProvider,
 } from "./types";
 import { EMPTY_AUDIENCE } from "./types";
 
@@ -40,6 +41,8 @@ type BroadcastRow = {
   reply_to: string | null;
   status: BroadcastStatus;
   channel: Channel;
+  provider: SendProvider | null;
+  sending_mailbox: string | null;
   audience: AudienceFilter;
   respect_send_window: boolean;
   track_opens: boolean;
@@ -127,6 +130,8 @@ const toBroadcast = (row: BroadcastRow): Broadcast => ({
   replyTo: row.reply_to ?? undefined,
   status: row.status,
   channel: row.channel,
+  provider: row.provider ?? undefined,
+  sendingMailbox: row.sending_mailbox ?? undefined,
   /* A row written before a filter field existed is still readable: the
      defaults fill the gaps rather than the screen crashing on undefined. */
   audience: { ...EMPTY_AUDIENCE, ...(row.audience ?? {}) },
@@ -218,6 +223,14 @@ export const supabaseBroadcasts = {
       reply_to: broadcast.replyTo ?? null,
       status: broadcast.status,
       channel: broadcast.channel,
+      provider: broadcast.provider ?? null,
+      /* Kept in step with the From address for a Gmail send: Google sends as
+         the mailbox it impersonates whatever the header claims, so storing a
+         different one would make the report lie about where mail came from. */
+      sending_mailbox:
+        broadcast.provider === "gmail"
+          ? (broadcast.sendingMailbox ?? broadcast.fromEmail ?? null)
+          : (broadcast.sendingMailbox ?? null),
       audience: broadcast.audience,
       respect_send_window: broadcast.respectSendWindow,
       track_opens: broadcast.trackOpens,

@@ -1,12 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
-import { MessageCircle, Phone, ShieldAlert } from "lucide-react";
+import { Clock, Globe2, Mail, MessageCircle, Phone, ShieldAlert } from "lucide-react";
 import { Card } from "../../components/ui/Card";
 import { Badge } from "../../components/ui/Badge";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { repo } from "../../lib/domain/repository";
 import { HUMAN_OWNED } from "../../lib/domain/types";
 import type { Company, Contact } from "../../lib/domain/types";
+import { readSchedulerStatus, readSendingStatus } from "../../lib/sending/serverSend";
+import type { ProviderAvailability, SchedulerStatus } from "../../lib/sending/serverSend";
+import { supabaseConfigured } from "../../lib/supabase";
 import "../../styles/table.css";
+import "../broadcasts/broadcasts.css";
 
 /** Legal position per market for outbound AI calling. */
 const CALL_RULES: Record<string, { tone: "rose" | "amber" | "green"; note: string }> = {
@@ -25,10 +29,18 @@ const CALL_RULES: Record<string, { tone: "rose" | "amber" | "green"; note: strin
 export function Channels() {
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [companies, setCompanies] = useState<Company[]>([]);
+  const [email, setEmail] = useState<ProviderAvailability>({ resend: false, gmail: false });
+  const [scheduler, setScheduler] = useState<SchedulerStatus>({
+    secretsSet: false,
+    cronScheduled: false,
+  });
 
   useEffect(() => {
     void repo.listContacts().then(setContacts);
     void repo.listCompanies().then(setCompanies);
+    if (!supabaseConfigured) return;
+    void readSendingStatus().then((status) => setEmail(status.available));
+    void readSchedulerStatus().then(setScheduler);
   }, []);
 
   const companyById = useMemo(() => new Map(companies.map((item) => [item.id, item])), [companies]);
@@ -46,6 +58,75 @@ export function Channels() {
         sequence engine as email — a campaign step carries a channel, so adding
         one does not fork the system.
       </p>
+
+      <Card title="Email sending">
+        <p className="field__hint" style={{ marginTop: 0 }}>
+          Each broadcast picks one of these two. Neither is a default: the choice
+          decides whose reputation is at stake if a campaign goes badly.
+        </p>
+
+        <div className="route-choice">
+          <div className={`route${email.gmail ? " route--chosen" : ""}`}>
+            <span className="route__head">
+              <span className="route__icon">
+                <Mail size={18} strokeWidth={2} />
+              </span>
+              <span className="route__title">Our own mailboxes</span>
+              <Badge tone={email.gmail ? "teal" : "neutral"}>
+                {email.gmail ? "Ready" : "Not configured"}
+              </Badge>
+            </span>
+            <span className="route__body">
+              Sends as any cotonex.com mailbox through the service account&rsquo;s
+              domain-wide delegation. {email.gmail
+                ? "The service account key is in place. Sending also needs the gmail.send scope granted in the Google Admin console — if a send fails, the error says exactly that."
+                : "Needs GOOGLE_SERVICE_ACCOUNT_KEY in the Edge Function secrets, and the gmail.send scope added to the delegation grant in the Google Admin console."}
+            </span>
+          </div>
+
+          <div className={`route${email.resend ? " route--chosen" : ""}`}>
+            <span className="route__head">
+              <span className="route__icon">
+                <Globe2 size={18} strokeWidth={2} />
+              </span>
+              <span className="route__title">Sending subdomain</span>
+              <Badge tone={email.resend ? "teal" : "neutral"}>
+                {email.resend ? "Ready" : "Not configured"}
+              </Badge>
+            </span>
+            <span className="route__body">
+              Sends through Resend on a verified subdomain, with delivery and bounce
+              notifications coming back.{" "}
+              {email.resend
+                ? "The API key is in place. The subdomain's SPF, DKIM and DMARC records have to be verified in Resend before delivery is reliable."
+                : "Needs a Resend account, a verified sending subdomain, and RESEND_API_KEY in the Edge Function secrets."}
+            </span>
+          </div>
+        </div>
+
+        <div className="kv" style={{ marginTop: "var(--s-4)" }}>
+          <span className="kv__k">
+            <span className="flag">
+              <Clock size={14} strokeWidth={2} color="var(--c-text-muted)" />
+              Unattended sender
+            </span>
+          </span>
+          <span className="kv__v">
+            <Badge tone={scheduler.secretsSet && scheduler.cronScheduled ? "teal" : "amber"}>
+              {scheduler.cronScheduled
+                ? scheduler.secretsSet
+                  ? `Running (${scheduler.schedule ?? "every minute"})`
+                  : "Scheduled, but missing its secrets"
+                : "Not scheduled"}
+            </Badge>
+          </span>
+        </div>
+        <p className="field__hint">
+          {scheduler.secretsSet && scheduler.cronScheduled
+            ? "A send carries on by itself, and a scheduled broadcast goes out on time, whether or not anyone is logged in."
+            : "Until this is running, a send only progresses while someone has the app open and presses send. Scheduled broadcasts will not go out at all."}
+        </p>
+      </Card>
 
       <div className="split">
         <div className="stack">

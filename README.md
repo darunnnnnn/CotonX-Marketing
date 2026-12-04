@@ -27,7 +27,7 @@ npm run dev
 | `npm run build` | Typecheck + production build |
 | `npm run lint` | ESLint |
 | `npm run typecheck` | `tsc` only |
-| `npm test` | Vitest (84 tests) |
+| `npm test` | Vitest (259 tests) |
 
 ## Layout
 
@@ -49,12 +49,13 @@ look as that changes.
 | Phase | Scope | State |
 | --- | --- | --- |
 | 0 | Scaffold, design system, app shell, routing | done |
-| 1 | Supabase schema, auth, RBAC | deferred - now the bottleneck |
-| 2 | Gmail ingestion | blocked (see below) |
+| 1 | Supabase schema, auth, RBAC | done |
+| 2 | Gmail ingestion | done — 38,847 senders discovered from two mailboxes |
 | 3 | Country segmentation, dedup/merge, verification UI | done |
 | 4 | Apollo and other acquisition sources | done, key pending |
 | 5 | Campaign engine, builder, approvals, timezone scheduling | done |
 | 6 | Tracking, reply-stop, human handoff | done |
+| 7 | Bulk email: audience, composer, server-side sending | built; needs a provider configured — see `docs/sending-setup.md` |
 | 8 | WhatsApp / SMS | modelled |
 | 9 | AI voice agent, warm contacts only | modelled |
 
@@ -124,7 +125,7 @@ Run `npm run dev` and everything below is clickable against seed data:
 
 ## Testing
 
-`npm test` runs 84 tests over the logic that decides who gets contacted:
+`npm test` runs 259 tests over the logic that decides who gets contacted:
 
 - **engine** - eligibility, the reply-stop rule across all three human-owned
   statuses, sequence resume, step delays, domain suppression, merge-field
@@ -139,6 +140,15 @@ Run `npm run dev` and everything below is clickable against seed data:
 - **repository** - filter composition, case-insensitive deduplication, segment
   arithmetic, and that no internal array is handed to a caller.
 - **safeUrl** - rejection of `javascript:` and `data:` URLs in imported data.
+- **mime** - the RFC 5322 message the Gmail route builds by hand: UTF-8
+  subjects encoded within the 75-character limit and never split mid
+  character, display names with a comma in them quoted so they cannot become
+  a second recipient, CRLF throughout, and both body parts surviving base64
+  intact.
+- **message** - escaping before anything else touches the body, link
+  rewriting that preserves a query string, refusal to link or redirect to
+  `javascript:` and `data:`, and an unsubscribe route present in both the
+  text and HTML parts and in the `List-Unsubscribe` headers.
 
 Two real defects were found this way and fixed, not papered over:
 
@@ -160,5 +170,29 @@ Two real defects were found this way and fixed, not papered over:
   secrets and the client calls the function, never Apollo directly.
 - `secrets/` and `.env.local` are gitignored.
 
-**Not yet addressed: there is no authentication.** Anyone who can reach the URL
-sees every buyer record. That lands with Phase 1.
+Authentication landed with Phase 1: the app requires a Supabase session and
+row level security is what actually protects the data, so an unauthenticated
+query returns nothing rather than relying on the screen to hide it.
+
+## Sending
+
+Bulk email is built and sends nothing until a provider is configured, by
+design. Two routes sit behind one interface and each broadcast picks one:
+
+- **Gmail** — impersonates a real cotonex.com mailbox through the service
+  account's existing domain-wide delegation. Best for buyers who already know
+  us. Capped near 2,000 recipients a day, and complaints count against
+  cotonex.com itself.
+- **Resend** — a verified sending subdomain over an HTTP API. Built for
+  volume, keeps a complaint away from the domain the business runs on, and
+  reports deliveries and bounces back.
+
+Sending happens in the `broadcast-send` Edge Function, not the browser: an API
+key cannot be given to a browser, and a send of thirty thousand messages
+cannot depend on a tab staying open. It is a worker queue — claim a batch,
+send it, write the outcomes, return — poked every minute by pg_cron, so a
+send resumes by itself after a timeout, a deploy or a provider outage, and
+nobody is mailed twice because claiming is `for update skip locked`.
+
+**`docs/sending-setup.md` is the setup guide**: the Admin console scope, the
+DNS records, the secrets, and what to do before the first real campaign.

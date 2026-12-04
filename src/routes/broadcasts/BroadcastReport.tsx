@@ -30,6 +30,8 @@ import {
   linkPerformance,
 } from "../../lib/campaign/broadcast";
 import { describeFilter } from "../../lib/campaign/audience";
+import { runSendNow } from "../../lib/sending/serverSend";
+import { supabaseConfigured } from "../../lib/supabase";
 import {
   BROADCAST_STATUS_LABELS,
   RECIPIENT_STATUS_LABELS,
@@ -119,6 +121,26 @@ export function BroadcastReport() {
     };
   }, [id]);
 
+  /**
+   * While a send is in progress, the numbers are being written by a worker on
+   * the server rather than by this screen, so the only way to show progress
+   * is to ask again.
+   *
+   * Every ten seconds, and only while there is something to see: a finished
+   * broadcast is a historical record that will not change, and polling it
+   * would be a request a minute forever for the sake of nothing.
+   */
+  useEffect(() => {
+    const live = broadcast?.status === "sending" || broadcast?.status === "scheduled";
+    if (!live) return;
+
+    const timer = setInterval(() => {
+      void load().catch(() => undefined);
+    }, 10_000);
+
+    return () => clearInterval(timer);
+  }, [broadcast?.status, load]);
+
   const stats = useMemo(() => computeStats(recipients), [recipients]);
   const byCountry = useMemo(() => countryPerformance(recipients), [recipients]);
   const byLink = useMemo(() => linkPerformance(clicks), [clicks]);
@@ -130,6 +152,33 @@ export function BroadcastReport() {
   const shown = useMemo(
     () => (filter ? recipients.filter((row) => row.status === filter) : recipients),
     [recipients, filter],
+  );
+
+  /**
+   * Stops or restarts a send in flight.
+   *
+   * Pausing is honoured by the worker on its next batch rather than
+   * instantly: a batch already claimed is finished rather than abandoned
+   * half-sent. Resuming re-marks the broadcast and pokes the worker, which
+   * carries on from wherever it stopped — the recipient rows remember which
+   * of them have gone, so nobody is mailed twice.
+   */
+  const changeStatus = useCallback(
+    async (status: BroadcastStatus) => {
+      if (!broadcast) return;
+      setBusy(true);
+      setError(null);
+      try {
+        await repo.saveBroadcast({ ...broadcast, status });
+        if (status === "sending" && supabaseConfigured) await runSendNow(broadcast.id);
+        await load();
+      } catch (problem: unknown) {
+        setError(problem instanceof Error ? problem.message : String(problem));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [broadcast, load],
   );
 
   /**
@@ -270,6 +319,63 @@ export function BroadcastReport() {
                 </Button>
               </>
             )}
+          </span>
+        </div>
+      )}
+
+      {broadcast.status === "sending" && (
+        <Card title="Sending now">
+          <div className="sending">
+            <div className="sending__bar">
+              <div
+                className="sending__fill"
+                style={{
+                  width: `${
+                    stats.recipients > 0
+                      ? Math.round(((stats.recipients - stats.pending) / stats.recipients) * 100)
+                      : 0
+                  }%`,
+                }}
+              />
+            </div>
+            <div className="sending__line">
+              <span>
+                {(stats.recipients - stats.pending).toLocaleString()} of{" "}
+                {stats.recipients.toLocaleString()} processed
+              </span>
+              <span>
+                {stats.pending.toLocaleString()} still queued
+                {stats.failed > 0 && ` · ${stats.failed.toLocaleString()} failed`}
+              </span>
+            </div>
+          </div>
+          <p className="field__hint" style={{ marginTop: "var(--s-3)" }}>
+            The server is working through this a batch at a time and will finish on its
+            own. This page refreshes every ten seconds; closing it changes nothing.
+          </p>
+          <div style={{ marginTop: "var(--s-3)" }}>
+            <Button onClick={() => void changeStatus("paused")} disabled={busy}>
+              {busy ? "Working…" : "Pause sending"}
+            </Button>
+          </div>
+        </Card>
+      )}
+
+      {broadcast.status === "paused" && (
+        <div className="notice notice--warn">
+          <MailWarning size={16} strokeWidth={2} />
+          <span>
+            <strong>
+              This send is paused with {stats.pending.toLocaleString()} still to go.
+            </strong>{" "}
+            It either was paused by hand, or stopped itself because something was wrong
+            with the sending setup — the error on the failed recipients below says which.
+            Nobody is mailed twice when it resumes.
+            <span style={{ display: "block", marginTop: "var(--s-3)" }}>
+              <Button variant="primary" onClick={() => void changeStatus("sending")} disabled={busy}>
+                {busy ? "Resuming…" : "Resume sending"}
+              </Button>
+            </span>
           </span>
         </div>
       )}

@@ -6,13 +6,21 @@
  * admin authorised that impersonation once in the Admin console; no per-user
  * consent and no refresh tokens are involved.
  *
- * Only the read-only scope is ever requested. The delegation grant is also
- * limited to that scope, so this cannot send, delete or modify mail even if
- * the code asked it to.
+ * Two scopes are used, and never together. Ingestion asks for GMAIL_READONLY,
+ * which cannot send, delete or modify anything. Broadcast sending asks for
+ * GMAIL_SEND, which can only send: it cannot read a single message, so the
+ * sending path has no access to the mail history even though it impersonates
+ * the same mailboxes.
+ *
+ * Each scope has to be granted separately in the Admin console, so this
+ * separation is enforced by Google rather than by convention here.
  */
 
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 export const GMAIL_READONLY = "https://www.googleapis.com/auth/gmail.readonly";
+
+/** Send only. Confers no ability to read, list or modify mail. */
+export const GMAIL_SEND = "https://www.googleapis.com/auth/gmail.send";
 
 export type ServiceAccount = {
   client_email: string;

@@ -1,5 +1,5 @@
-import { useMemo } from "react";
-import { ArrowRight, Check, RotateCcw, Users } from "lucide-react";
+import { useMemo, useState } from "react";
+import { ArrowRight, Check, RotateCcw, ShieldCheck, Users } from "lucide-react";
 import { Card } from "../../components/ui/Card";
 import { Button } from "../../components/ui/Button";
 import { Badge } from "../../components/ui/Badge";
@@ -13,6 +13,7 @@ import {
   toggleContact,
 } from "../../lib/campaign/audience";
 import type { Audience, BlockReason } from "../../lib/campaign/audience";
+import { repo } from "../../lib/domain/repository";
 import { STATUS_LABELS, HUMAN_OWNED } from "../../lib/domain/types";
 import type {
   AudienceFilter,
@@ -50,10 +51,20 @@ type Props = {
   contacts: Contact[];
   companies: Company[];
   onChange: (changes: Partial<Broadcast>) => void;
+  /** Re-reads the contacts after some of them have been approved for sending. */
+  onContactsChanged: () => Promise<void>;
   onNext: () => void;
 };
 
-export function AudienceStep({ broadcast, audience, contacts, companies, onChange, onNext }: Props) {
+export function AudienceStep({
+  broadcast,
+  audience,
+  contacts,
+  companies,
+  onChange,
+  onContactsChanged,
+  onNext,
+}: Props) {
   const filter = broadcast.audience;
   const setFilter = (changes: Partial<AudienceFilter>) =>
     onChange({ audience: { ...filter, ...changes } });
@@ -89,6 +100,35 @@ export function AudienceStep({ broadcast, audience, contacts, companies, onChang
 
   const blocked = Object.entries(audience.blockedTally) as [BlockReason, number][];
   const manualEdits = (filter.includeIds?.length ?? 0) + (filter.excludeIds?.length ?? 0);
+
+  /* The contacts this filter found that are held back for one reason only:
+     nobody has approved them yet. A database built from mailbox history
+     arrives entirely in this state, so without a way to clear it in bulk the
+     tool cannot send to anyone. */
+  const awaitingApproval = useMemo(
+    () => audience.rows.filter((row) => row.blocked === "unverified"),
+    [audience.rows],
+  );
+
+  const [confirming, setConfirming] = useState(false);
+  const [approving, setApproving] = useState(false);
+  const [approved, setApproved] = useState<number | null>(null);
+  const [approveError, setApproveError] = useState<string | null>(null);
+
+  const approve = async () => {
+    setApproving(true);
+    setApproveError(null);
+    try {
+      const count = await repo.verifyContacts(awaitingApproval.map((row) => row.contact.id));
+      await onContactsChanged();
+      setApproved(count);
+      setConfirming(false);
+    } catch (problem: unknown) {
+      setApproveError(problem instanceof Error ? problem.message : String(problem));
+    } finally {
+      setApproving(false);
+    }
+  };
 
   return (
     <div className="stack">
@@ -328,6 +368,58 @@ export function AudienceStep({ broadcast, audience, contacts, companies, onChang
                     <span className="kv__v">{count.toLocaleString()}</span>
                   </div>
                 ))
+            )}
+
+            {awaitingApproval.length > 0 && (
+              <div className="approve">
+                <p className="approve__text">
+                  <ShieldCheck size={15} strokeWidth={2} />
+                  <span>
+                    <strong>
+                      {awaitingApproval.length.toLocaleString()}{" "}
+                      {awaitingApproval.length === 1 ? "contact is" : "contacts are"} held
+                      back only because nobody has approved{" "}
+                      {awaitingApproval.length === 1 ? "them" : "them"} yet.
+                    </strong>{" "}
+                    Everyone found in our own mailbox history starts this way. Approving
+                    marks them as checked and lets this and every later broadcast reach
+                    them — so read the list below before you do it.
+                  </span>
+                </p>
+
+                {approveError && <p className="approve__error">{approveError}</p>}
+
+                {confirming ? (
+                  <div className="approve__row">
+                    <span className="approve__ask">
+                      Approve {awaitingApproval.length.toLocaleString()} contacts for
+                      sending?
+                    </span>
+                    <Button
+                      variant="primary"
+                      onClick={() => void approve()}
+                      disabled={approving}
+                    >
+                      {approving ? "Approving…" : "Yes, approve"}
+                    </Button>
+                    <Button variant="ghost" onClick={() => setConfirming(false)} disabled={approving}>
+                      Cancel
+                    </Button>
+                  </div>
+                ) : (
+                  <Button onClick={() => setConfirming(true)}>
+                    <Check size={15} strokeWidth={2} />
+                    Approve these {awaitingApproval.length.toLocaleString()} for sending
+                  </Button>
+                )}
+              </div>
+            )}
+
+            {approved !== null && awaitingApproval.length === 0 && (
+              <p className="approve__done">
+                {approved.toLocaleString()} contacts approved. They are in the audience
+                now.
+              </p>
             )}
           </Card>
         </div>

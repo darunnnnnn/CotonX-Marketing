@@ -50,6 +50,18 @@ export interface Repository {
   listContacts(filter?: ContactFilter): Promise<Contact[]>;
   getContact(id: Id): Promise<Contact | undefined>;
   updateContact(id: Id, patch: Partial<Contact>): Promise<Contact | undefined>;
+  /**
+   * Approves contacts for sending, in bulk.
+   *
+   * Separate from updateContact because approving nine hundred people one
+   * request at a time is nine hundred round trips, and because this is a
+   * deliberate act with a name rather than an incidental field change.
+   *
+   * Returns how many rows it actually changed, which is not always the number
+   * asked for: someone already approved, or deleted since the list on screen
+   * was drawn, is not counted.
+   */
+  verifyContacts(ids: Id[]): Promise<number>;
   addContacts(contacts: Contact[]): Promise<void>;
   addCompanies(companies: Company[]): Promise<void>;
   listMergeCandidates(): Promise<MergeCandidate[]>;
@@ -135,6 +147,17 @@ export const memoryRepo: Repository = {
     if (index === -1) return ok(undefined);
     db.contacts[index] = { ...db.contacts[index], ...patch };
     return ok(db.contacts[index]);
+  },
+
+  verifyContacts: (ids) => {
+    const wanted = new Set(ids);
+    let changed = 0;
+    db.contacts = db.contacts.map((contact) => {
+      if (!wanted.has(contact.id) || contact.verified) return contact;
+      changed += 1;
+      return { ...contact, verified: true };
+    });
+    return ok(changed);
   },
 
   addContacts: (contacts) => {
