@@ -189,7 +189,10 @@ security definer
 set search_path = ''
 as $fn$
 declare
-  was recipient_status := coalesce(old.status, 'pending'::public.recipient_status);
+  -- Qualified, because this function runs with an empty search_path: an
+  -- unqualified type name cannot be resolved there and the function will not
+  -- even be created.
+  was public.recipient_status := coalesce(old.status, 'pending'::public.recipient_status);
 begin
   if new.status = 'unsubscribed' and was <> 'unsubscribed' then
     insert into public.suppressions (value, scope, reason)
