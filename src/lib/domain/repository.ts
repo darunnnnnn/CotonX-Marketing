@@ -11,6 +11,9 @@ import { supabaseConfigured } from "../supabase.ts";
 import { supabaseRepo } from "./supabaseRepository.ts";
 import { HUMAN_OWNED } from "./types.ts";
 import type {
+  Broadcast,
+  BroadcastClick,
+  BroadcastRecipient,
   Campaign,
   Company,
   Contact,
@@ -64,6 +67,18 @@ export interface Repository {
   listSuppressions(): Promise<Suppression[]>;
   addSuppression(suppression: Suppression): Promise<void>;
   countrySegments(): Promise<CountrySegment[]>;
+
+  /* Bulk email. A broadcast is one message to one audience, sent once; the
+     campaign methods above are for multi-step sequences. */
+  listBroadcasts(): Promise<Broadcast[]>;
+  getBroadcast(id: Id): Promise<Broadcast | undefined>;
+  saveBroadcast(broadcast: Broadcast): Promise<void>;
+  deleteBroadcast(id: Id): Promise<void>;
+  listRecipients(broadcastId: Id): Promise<BroadcastRecipient[]>;
+  replaceRecipients(broadcastId: Id, recipients: BroadcastRecipient[]): Promise<void>;
+  updateRecipient(id: Id, patch: Partial<BroadcastRecipient>): Promise<void>;
+  listClicks(broadcastId: Id): Promise<BroadcastClick[]>;
+  recordClick(click: Omit<BroadcastClick, "id">): Promise<void>;
 }
 
 /* Mutable copies so the UI can actually change things during a session. */
@@ -76,7 +91,14 @@ const db = {
   events: [...seed.events],
   handoffs: [...seed.handoffs],
   suppressions: [...seed.suppressions],
+  broadcasts: [] as Broadcast[],
+  recipients: [] as BroadcastRecipient[],
+  clicks: [] as BroadcastClick[],
 };
+
+/* Ids for rows the in-memory store creates itself. */
+let rowSeq = 0;
+const newId = (prefix: string) => `${prefix}-${(rowSeq += 1)}`;
 
 const ok = <T>(value: T): Promise<T> => Promise.resolve(value);
 
@@ -226,6 +248,105 @@ export const memoryRepo: Repository = {
     }
 
     return ok([...byCode.values()].sort((a, b) => b.contacts - a.contacts));
+  },
+
+  /* ------------------------------------------------------- broadcasts -- */
+
+  listBroadcasts: () =>
+    ok([...db.broadcasts].sort((a, b) => b.createdAt.localeCompare(a.createdAt))),
+
+  getBroadcast: (id) => ok(db.broadcasts.find((item) => item.id === id)),
+
+  saveBroadcast: (broadcast) => {
+    const index = db.broadcasts.findIndex((item) => item.id === broadcast.id);
+    if (index === -1) db.broadcasts.push(broadcast);
+    else db.broadcasts[index] = broadcast;
+    return ok(undefined);
+  },
+
+  deleteBroadcast: (id) => {
+    db.broadcasts = db.broadcasts.filter((item) => item.id !== id);
+    db.recipients = db.recipients.filter((item) => item.broadcastId !== id);
+    db.clicks = db.clicks.filter((item) => item.broadcastId !== id);
+    return ok(undefined);
+  },
+
+  listRecipients: (broadcastId) =>
+    ok(db.recipients.filter((item) => item.broadcastId === broadcastId)),
+
+  replaceRecipients: (broadcastId, recipients) => {
+    /* Same guard as the Postgres implementation: once a broadcast has started,
+       its recipient list is history and the engagement counters hang off it. */
+    const broadcast = db.broadcasts.find((item) => item.id === broadcastId);
+    if (broadcast && broadcast.status !== "draft" && broadcast.status !== "scheduled") {
+      return Promise.reject(
+        new Error("The audience of a broadcast that has started sending cannot be changed."),
+      );
+    }
+    db.recipients = db.recipients.filter((item) => item.broadcastId !== broadcastId);
+    db.recipients.push(...recipients.map((row) => ({ ...row })));
+    return ok(undefined);
+  },
+
+  updateRecipient: (id, patch) => {
+    const index = db.recipients.findIndex((item) => item.id === id);
+    if (index === -1) return ok(undefined);
+
+    const before = db.recipients[index];
+    const after = { ...before, ...patch };
+    db.recipients[index] = after;
+
+    /* Mirrors the broadcast_recipients_outcome trigger: an unsubscribe or a
+       complaint is a standing instruction, not a per-broadcast one. Without
+       this the two stores would disagree about who may be mailed next time. */
+    const became = (status: BroadcastRecipient["status"]) =>
+      after.status === status && before.status !== status;
+
+    const suppress = (reason: Suppression["reason"]) => {
+      if (!db.suppressions.some((item) => item.value.toLowerCase() === after.email.toLowerCase())) {
+        db.suppressions.push({
+          id: newId("sup"),
+          value: after.email,
+          scope: "email",
+          reason,
+          at: new Date().toISOString(),
+        });
+      }
+    };
+
+    if (became("unsubscribed") || became("complained")) {
+      suppress(after.status === "complained" ? "complaint" : "unsubscribe");
+      const contact = db.contacts.findIndex((item) => item.id === after.contactId);
+      if (contact !== -1) db.contacts[contact] = { ...db.contacts[contact], doNotContact: true };
+    }
+    if (became("bounced")) suppress("bounce");
+
+    return ok(undefined);
+  },
+
+  listClicks: (broadcastId) => ok(db.clicks.filter((item) => item.broadcastId === broadcastId)),
+
+  recordClick: (click) => {
+    db.clicks.push({ ...click, id: newId("clk") });
+
+    /* Mirrors apply_broadcast_click: a click counts as an open too, because
+       image blocking means the pixel often never fires. */
+    const index = db.recipients.findIndex((item) => item.id === click.recipientId);
+    if (index !== -1) {
+      const row = db.recipients[index];
+      const terminal = ["bounced", "unsubscribed", "complained", "failed", "replied"];
+      db.recipients[index] = {
+        ...row,
+        clickCount: row.clickCount + 1,
+        firstClickedAt: row.firstClickedAt ?? click.clickedAt,
+        openCount: Math.max(row.openCount, 1),
+        firstOpenedAt: row.firstOpenedAt ?? click.clickedAt,
+        lastOpenedAt: click.clickedAt,
+        status: terminal.includes(row.status) ? row.status : "clicked",
+      };
+    }
+
+    return ok(undefined);
   },
 };
 

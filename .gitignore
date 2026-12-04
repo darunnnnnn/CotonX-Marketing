@@ -34,3 +34,10 @@ secrets/
 # Supabase local
 supabase/.temp
 supabase/.branches
+erp-deploy/supabase/.temp
+.scan-cache/
+gmail-connect.log
+
+# Mailbox scan output. Real buyer contact details — never in git history.
+scan-results.json
+review-ui.html

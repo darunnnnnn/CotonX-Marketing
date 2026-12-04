@@ -62,6 +62,12 @@ function termRegex(term: string): RegExp {
 
 const TERM_MATCHERS = ALL_TERMS.map((entry) => ({ ...entry, pattern: termRegex(entry.term) }));
 
+/* Share of a sender's inbound mail a robot-shaped reason must cover before it
+   describes the sender and not just one message. Deliberately short of 1.0:
+   a real mailing list can still emit the odd message without the header, and
+   demanding every single one would let one such message rescue a newsletter. */
+const MOSTLY = 0.75;
+
 /* ------------------------------------------------------------ layer 1 -- */
 
 function exclude(thread: ParsedThread, context: MailboxContext): ExclusionReason | undefined {
@@ -72,24 +78,42 @@ function exclude(thread: ParsedThread, context: MailboxContext): ExclusionReason
 
   const inbound = thread.messages.filter((message) => !isInternal(message.from, context));
 
-  /* Judge the inbound mail: our own messages say nothing about the sender. */
+  /* The sender's address is one fact about the whole correspondence, so a
+     noreply local part settles it on its own. */
+  if (inbound.some((message) => AUTOMATED_LOCAL_PARTS.includes(localOf(message.from.email)))) {
+    return "automated_sender";
+  }
+
+  /* The remaining rules ask "is this address a machine or a mailing list?",
+     and a header on one message is weak evidence for that. Letting a single
+     hit decide cost real buyers: a Danish customer with 4,565 messages was
+     excluded as an automatic reply because she once set an out-of-office, and
+     a buyer who forwarded one newsletter was excluded as bulk mail. So each
+     reason is counted across the sender's inbound mail and only wins when it
+     describes most of it. A genuine robot scores at or near 1.0 - every
+     message it has ever sent is machine-shaped - while a person who corresponds
+     normally scores a few percent, so the two are nowhere near each other and
+     the exact threshold is not delicate. */
+  const hits: Partial<Record<ExclusionReason, number>> = {};
+  const hit = (reason: ExclusionReason) => {
+    hits[reason] = (hits[reason] ?? 0) + 1;
+  };
+
   for (const message of inbound) {
     const headers = message.headers;
 
-    if (AUTOMATED_LOCAL_PARTS.includes(localOf(message.from.email))) {
-      return "automated_sender";
-    }
     if (headers["list-unsubscribe"] || headers["list-id"] || /bulk|list/i.test(headers["precedence"] ?? "")) {
-      return "bulk_mail";
+      hit("bulk_mail");
     }
-    if (/auto-replied|auto-generated/i.test(headers["auto-submitted"] ?? "")) {
-      return "auto_reply";
-    }
-    if (headers["x-autoreply"] || headers["x-autorespond"]) {
-      return "auto_reply";
+    if (
+      /auto-replied|auto-generated/i.test(headers["auto-submitted"] ?? "") ||
+      headers["x-autoreply"] ||
+      headers["x-autorespond"]
+    ) {
+      hit("auto_reply");
     }
     if (/text\/calendar/i.test(headers["content-type"] ?? "")) {
-      return "calendar_invite";
+      hit("calendar_invite");
     }
 
     const platformHaystack = [
@@ -102,8 +126,15 @@ function exclude(thread: ParsedThread, context: MailboxContext): ExclusionReason
       .join(" ")
       .toLowerCase();
     if (MARKETING_PLATFORMS.some((platform) => platformHaystack.includes(platform))) {
-      return "marketing_platform";
+      hit("marketing_platform");
     }
+  }
+
+  /* Checked in the order a reason describes the sender rather than the
+     message: a mailing list that also auto-replies is a mailing list. */
+  for (const reason of ["bulk_mail", "marketing_platform", "auto_reply", "calendar_invite"] as const) {
+    const count = hits[reason] ?? 0;
+    if (count > 0 && count >= inbound.length * MOSTLY) return reason;
   }
 
   if (external.every((address) => context.vendorDomains.has(domainOf(address.email)))) {

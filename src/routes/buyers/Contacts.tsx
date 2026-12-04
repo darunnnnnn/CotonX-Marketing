@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, ShieldOff, Users } from "lucide-react";
 import { Card } from "../../components/ui/Card";
-import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { StatusBadge } from "../../components/ui/StatusBadge";
@@ -126,12 +125,13 @@ export function Contacts() {
             <table className="table">
               <thead>
                 <tr>
-                  <th>Contact</th>
+                  <th>Name</th>
+                  <th>Email</th>
+                  <th>Phone</th>
                   <th>Company</th>
                   <th>Country</th>
                   <th>Role</th>
                   <th>Status</th>
-                  <th>Sources</th>
                   <th />
                 </tr>
               </thead>
@@ -144,7 +144,16 @@ export function Contacts() {
                         <div className="table__primary">
                           {contact.name ?? <span style={{ color: "var(--c-text-muted)" }}>Shared inbox</span>}
                         </div>
-                        <div className="table__sub">{contact.email}</div>
+                      </td>
+                      <td>
+                        {/* The address is the thing you act on, so it gets a
+                            column of its own rather than a caption. */}
+                        <a href={`mailto:${contact.email}`} className="table__primary">
+                          {contact.email}
+                        </a>
+                      </td>
+                      <td>
+                        {contact.phone ?? <span style={{ color: "var(--c-text-muted)" }}>—</span>}
                       </td>
                       <td>
                         <div className="table__primary">{company?.name}</div>
@@ -165,15 +174,6 @@ export function Contacts() {
                       </td>
                       <td>
                         <StatusBadge status={contact.status} />
-                      </td>
-                      <td>
-                        <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-                          {contact.sources.map((source) => (
-                            <Badge key={source} tone="neutral">
-                              {source}
-                            </Badge>
-                          ))}
-                        </div>
                       </td>
                       <td>
                         <div className="table__actions">

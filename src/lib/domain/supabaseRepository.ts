@@ -8,6 +8,7 @@
 
 import { supabase } from "../supabase";
 import type { Row, Tables } from "../supabase";
+import { supabaseBroadcasts } from "./broadcastRepository.ts";
 import { HUMAN_OWNED } from "./types.ts";
 import type {
   Campaign,
@@ -133,12 +134,44 @@ function unwrap<T>(result: { data: T | null; error: { message: string } | null }
   return (result.data ?? []) as T;
 }
 
+/**
+ * Every row, not the first thousand.
+ *
+ * PostgREST caps a response at 1,000 rows and reports no error when it does,
+ * so an unpaged select silently returns a prefix and every count drawn from it
+ * is wrong. Once the buyer database passed a thousand contacts that stopped
+ * being theoretical.
+ */
+async function allRows<T>(
+  page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
+  what: string,
+): Promise<T[]> {
+  const SIZE = 1000;
+  const rows: T[] = [];
+
+  for (let from = 0; ; from += SIZE) {
+    const { data, error } = await page(from, from + SIZE - 1);
+    if (error) throw new Error(`${what}: ${error.message}`);
+
+    const batch = data ?? [];
+    rows.push(...batch);
+    if (batch.length < SIZE) return rows;
+  }
+}
+
 /* --------------------------------------------------------- repository -- */
 
 export const supabaseRepo: Repository = {
+  /* Broadcast tables live in their own module, because their row types are
+     declared by hand until database.types.ts is regenerated. */
+  ...supabaseBroadcasts,
+
   async listCompanies() {
-    const result = await supabase.from("companies").select("*").order("name");
-    return unwrap(result, "listCompanies").map(toCompany);
+    const rows = await allRows<Row<"companies">>(
+      (from, to) => supabase.from("companies").select("*").order("name").range(from, to),
+      "listCompanies",
+    );
+    return rows.map(toCompany);
   },
 
   async getCompany(id) {
@@ -162,8 +195,11 @@ export const supabaseRepo: Repository = {
       query = query.or(`name.ilike.${term},email.ilike.${term},designation.ilike.${term}`);
     }
 
-    const result = await query.order("created_at", { ascending: false });
-    return unwrap(result, "listContacts").map((row) => toContact(row as Row<"contacts">));
+    const rows = await allRows<Row<"contacts">>(
+      (from, to) => query.order("created_at", { ascending: false }).range(from, to),
+      "listContacts",
+    );
+    return rows.map((row) => toContact(row));
   },
 
   async getContact(id) {

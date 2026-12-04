@@ -60,11 +60,36 @@ function cleanPhone(raw: string): string {
   return trimmed.replace(/\s{2,}/g, " ");
 }
 
+/* Phrases shaped exactly like a person's name that are not one. Sign-offs and
+   greetings in the languages this mail actually arrives in, plus the header
+   labels a forwarded or quoted message leaves behind. */
+const NOT_A_NAME_RE =
+  /(?:^|\b)(?:thanks?|thank you|regards?|sincerely|yours|cheers|best wishes|warm wishes|dear|hello|hi there|good morning|good afternoon|good evening|to whom|mit freundlichen|freundlichen gr|met vriendelijke|vriendelijke groet|cordialement|saludos|atentamente|cordiali saluti|distinti saluti|ystävällisin|med venlig|med vennlig|vänliga hälsningar|court notice|subject|from|sent|to|cc|bcc|date|l(?:ä|a)hett(?:ä|a)j(?:ä|a)|von|gesendet|betreff|oggetto|objet|asunto)(?:\b|$)/i;
+
 function looksLikeName(line: string): boolean {
-  if (line.length > 48 || line.length < 4) return false;
-  if (/[@|/\\]|www\.|https?:/i.test(line)) return false;
-  if (/\d/.test(line)) return false;
-  const words = line.split(/\s+/);
+  /* Decoration first: people wrap sign-offs in asterisks and dashes, and the
+     bare phrase underneath is what has to be judged. */
+  const bare = line.replace(/^[-*_•|\s]+/, "").replace(/[-*_•|\s]+$/, "").trim();
+
+  if (bare.length > 48 || bare.length < 4) return false;
+  if (/[@|/\\]|www\.|https?:/i.test(bare)) return false;
+  if (/\d/.test(bare)) return false;
+
+  /* A colon means a label, not a person: "Subject:", "From:", or the same in
+     whatever language the sender writes - a quoted header that survived the
+     body being trimmed. No name contains one, so this needs no lexicon, which
+     matters because the word-boundary test misses accented labels such as
+     Finnish "Lähettäjä:". */
+  if (bare.includes(":")) return false;
+
+  /* A sign-off, a greeting or a forwarded header label is capitalised like a
+     name and is the same length as one, so the shape test alone cannot tell
+     them apart. Left in, they became buyers called "Thanks & Regards" and
+     "Dear Sir" - and, because a company name falls back to the contact name,
+     companies by those names too. */
+  if (NOT_A_NAME_RE.test(bare)) return false;
+
+  const words = bare.split(/\s+/);
   if (words.length < 2 || words.length > 4) return false;
   /* Initial capitals on at least two words. */
   return words.filter((word) => /^[A-ZÄÖÜÁÉÍÓÚÀÈÌÒÙÇÑ]/.test(word)).length >= 2;

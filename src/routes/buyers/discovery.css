@@ -1,0 +1,332 @@
+/* Discovery screen. Built from the shared tokens so it reads as part of the
+   app rather than a bolt-on, and so a theme change reaches it too. */
+
+.stat-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: var(--s-4);
+  margin-bottom: var(--s-6);
+}
+
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+  align-items: center;
+  padding: var(--s-4) var(--s-6);
+  border-bottom: 1px solid var(--c-border);
+}
+
+.input {
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--c-text);
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-sm);
+  padding: var(--s-2) var(--s-3);
+  min-width: 0;
+}
+
+.filter-bar input[type="search"].input {
+  /* Takes the slack so the selects keep their natural width. */
+  flex: 1 1 220px;
+}
+
+.input:focus-visible {
+  outline: 2px solid var(--c-brand-500);
+  outline-offset: 1px;
+}
+
+.checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  font-size: var(--fs-sm);
+  color: var(--c-text-secondary);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.muted {
+  color: var(--c-text-muted);
+  font-size: var(--fs-xs);
+}
+
+.row-actions {
+  display: flex;
+  gap: var(--s-2);
+  justify-content: flex-end;
+}
+
+/* A decided row stays visible but recedes, so the eye goes to what is left. */
+.row--decided > td {
+  opacity: 0.45;
+}
+
+.detail-cell {
+  background: var(--c-surface-sunken);
+  padding: var(--s-5) var(--s-6);
+}
+
+.detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: var(--s-6);
+}
+
+.detail-grid h4 {
+  margin: 0 0 var(--s-3);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--c-text-muted);
+}
+
+.detail-grid .kv {
+  display: flex;
+  gap: var(--s-3);
+  align-items: baseline;
+  font-size: var(--fs-sm);
+  padding: var(--s-1) 0;
+  border: 0;
+}
+
+.detail-grid .kv > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pts {
+  flex-shrink: 0;
+  min-width: 2rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  font-size: var(--fs-sm);
+}
+
+.pts--pos {
+  color: var(--c-green-ink);
+}
+
+.pts--neg {
+  color: var(--c-amber-ink);
+}
+
+@media (max-width: 720px) {
+  .filter-bar {
+    padding: var(--s-4);
+  }
+
+  .detail-cell {
+    padding: var(--s-4);
+  }
+}
+
+/* ---------------------------------------------------------- mailboxes -- */
+
+.mailbox-grid {
+  display: grid;
+  /* auto-fill rather than auto-fit: with one mailbox connected a card should
+     stay card-sized, not stretch across the whole screen. */
+  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+  gap: 1rem;
+}
+
+.mailbox-card {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 1.1rem 1.2rem 1rem;
+  border: 1px solid var(--c-border);
+  border-radius: var(--radius-lg, 12px);
+  background: var(--c-surface);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: border-color 120ms ease, transform 120ms ease;
+}
+
+.mailbox-card:hover {
+  border-color: var(--c-green-ink, var(--c-accent));
+  transform: translateY(-1px);
+}
+
+.mailbox-card:focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: 2px;
+}
+
+.mailbox-card__head {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  color: var(--c-text-muted);
+  margin-bottom: 0.9rem;
+}
+
+.mailbox-card__name {
+  font-weight: 600;
+  font-size: 1rem;
+  color: var(--c-text);
+}
+
+.mailbox-card__address {
+  font-size: 0.78rem;
+  color: var(--c-text-muted);
+}
+
+.mailbox-card__count {
+  font-size: 2rem;
+  font-weight: 650;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.mailbox-card__label {
+  font-size: 0.8rem;
+  color: var(--c-text-muted);
+  margin-bottom: 0.85rem;
+}
+
+.mailbox-card__breakdown {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.9rem;
+  font-size: 0.78rem;
+  color: var(--c-text-muted);
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--c-border);
+}
+
+.mailbox-card__breakdown strong {
+  color: var(--c-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.mailbox-card__span {
+  margin-top: 0.6rem;
+  font-size: 0.74rem;
+  color: var(--c-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+
+/* ---------------------------------------------------------- scan progress -- */
+
+.scan {
+  --scan-colour: var(--c-brand-500);
+  margin-top: 0.15rem;
+}
+
+.scan--done { --scan-colour: var(--c-success); }
+.scan--warn { --scan-colour: var(--c-warning); }
+
+.scan__top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.75rem;
+  margin-bottom: 0.45rem;
+  font-size: 0.82rem;
+}
+
+.scan__phase {
+  color: var(--c-text);
+  font-weight: 550;
+}
+
+.scan__percent {
+  color: var(--scan-colour);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.scan__track {
+  height: 0.55rem;
+  border-radius: 999px;
+  background: var(--c-brand-100);
+  overflow: hidden;
+}
+
+.scan__fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--scan-colour);
+  transition: width 600ms ease;
+}
+
+.scan__meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.2rem 0.9rem;
+  margin-top: 0.5rem;
+  font-size: 0.76rem;
+  color: var(--c-text-muted);
+}
+
+.scan__meta strong {
+  color: var(--c-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.scan__note {
+  margin: 0.55rem 0 0;
+  font-size: 0.76rem;
+  color: var(--scan-colour);
+}
+
+.scan__facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 0.75rem 1.25rem;
+  margin: 1.1rem 0 0;
+  padding-top: 1rem;
+  border-top: 1px solid var(--c-border);
+}
+
+.scan__facts dt {
+  font-size: 0.74rem;
+  color: var(--c-text-muted);
+}
+
+.scan__facts dd {
+  margin: 0.1rem 0 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.scan__fine {
+  margin: 1rem 0 0;
+  font-size: 0.76rem;
+  line-height: 1.5;
+  color: var(--c-text-muted);
+}
+
+.mailbox-card__scan {
+  margin-top: 0.9rem;
+  padding-top: 0.8rem;
+  border-top: 1px solid var(--c-border);
+}
+
+.mailbox-card__scan--only {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.mailbox-card__scanning {
+  font-size: 2rem;
+  font-weight: 650;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}

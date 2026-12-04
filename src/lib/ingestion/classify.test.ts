@@ -94,6 +94,70 @@ describe("exclusion", () => {
     expect(result.excluded).toBe("auto_reply");
   });
 
+  it("keeps a buyer who once set an out-of-office", () => {
+    /* The reason this exists: a Danish customer with 4,565 messages was being
+       excluded as an automatic reply on the strength of a single one of them.
+       One robot-shaped message among real correspondence says the person went
+       on holiday, not that the address is a machine. */
+    const real = (n: number) =>
+      message({
+        from: { email: "atv@fh-as.dk", name: "Anita Vestergaard" },
+        to: [{ email: "sales@cotonex.com" }],
+        subject: `Re: bed linen order ${n}`,
+        body: "Please confirm the price for 2,000 duvet covers.",
+      });
+
+    const result = classifyThread(
+      thread([
+        message(),
+        real(1),
+        real(2),
+        real(3),
+        message({
+          from: { email: "atv@fh-as.dk" },
+          to: [{ email: "sales@cotonex.com" }],
+          subject: "Out of office",
+          body: "I am away until Monday.",
+          headers: { "auto-submitted": "auto-replied" },
+        }),
+      ]),
+      context,
+      NOW,
+    );
+
+    expect(result.excluded).toBeUndefined();
+  });
+
+  it("still drops a mailing list that slips one plain message through", () => {
+    const blast = () =>
+      message({
+        from: { email: "news@textiletrends.com" },
+        to: [{ email: "sales@cotonex.com" }],
+        subject: "Weekly textile digest",
+        body: "This week in textiles.",
+        headers: { "list-unsubscribe": "<mailto:stop@textiletrends.com>" },
+      });
+
+    const result = classifyThread(
+      thread([
+        blast(),
+        blast(),
+        blast(),
+        blast(),
+        message({
+          from: { email: "news@textiletrends.com" },
+          to: [{ email: "sales@cotonex.com" }],
+          subject: "Weekly textile digest",
+          body: "This week in textiles.",
+        }),
+      ]),
+      context,
+      NOW,
+    );
+
+    expect(result.excluded).toBe("bulk_mail");
+  });
+
   it("drops unattended mailboxes", () => {
     const result = classifyThread(
       thread([

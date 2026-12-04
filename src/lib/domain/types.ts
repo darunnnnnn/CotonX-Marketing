@@ -194,3 +194,142 @@ export type Suppression = {
   reason: "unsubscribe" | "bounce" | "complaint" | "manual" | "human_owned";
   at: string;
 };
+
+/* ------------------------------------------------------------ broadcasts -- */
+
+/**
+ * A broadcast is one message to one audience, sent once — the shape of
+ * outreach a newsletter tool gives you. Campaigns above are the other shape:
+ * a sequence each contact walks through at their own pace. Both go through
+ * the same guardrails (suppression, do-not-contact, reply-stop); only the
+ * scheduling differs.
+ */
+export type BroadcastStatus = "draft" | "scheduled" | "sending" | "sent" | "paused" | "cancelled";
+
+export const BROADCAST_STATUS_LABELS: Record<BroadcastStatus, string> = {
+  draft: "Draft",
+  scheduled: "Scheduled",
+  sending: "Sending",
+  sent: "Sent",
+  paused: "Paused",
+  cancelled: "Cancelled",
+};
+
+/**
+ * How an audience is described. Stored with the broadcast so the same
+ * selection can be recalculated later and the report can say who was targeted.
+ *
+ * `includeIds` / `excludeIds` are the manual overrides on top of the filter —
+ * ticking and unticking rows in the audience table. A filter alone is not
+ * enough, because the person building the send almost always wants to drop
+ * two or three names by hand.
+ */
+export type AudienceFilter = {
+  search?: string;
+  countryCodes: string[];
+  statuses: ContactStatus[];
+  rolePriorities: RolePriority[];
+  industries: string[];
+  verifiedOnly: boolean;
+  buyingRolesOnly: boolean;
+  /** Contacts not touched in this many days. Undefined means no limit. */
+  notContactedInDays?: number;
+  /** Explicitly ticked contacts, when the person edited the selection. */
+  includeIds?: Id[];
+  /** Explicitly unticked contacts. These always win over everything else. */
+  excludeIds?: Id[];
+};
+
+export const EMPTY_AUDIENCE: AudienceFilter = {
+  countryCodes: [],
+  statuses: [],
+  rolePriorities: [],
+  industries: [],
+  verifiedOnly: true,
+  buyingRolesOnly: false,
+};
+
+export type Broadcast = {
+  id: Id;
+  name: string;
+  subject: string;
+  preheader?: string;
+  body: string;
+  fromName?: string;
+  fromEmail?: string;
+  replyTo?: string;
+  status: BroadcastStatus;
+  channel: Channel;
+  audience: AudienceFilter;
+  /** Spread the send across each country's working hours instead of all at once. */
+  respectSendWindow: boolean;
+  trackOpens: boolean;
+  trackClicks: boolean;
+  scheduledAt?: string;
+  startedAt?: string;
+  completedAt?: string;
+  /** Set when no provider was configured, so the report never claims real delivery. */
+  simulated: boolean;
+  createdAt: string;
+};
+
+export type RecipientStatus =
+  | "pending"
+  | "sent"
+  | "delivered"
+  | "opened"
+  | "clicked"
+  | "replied"
+  | "bounced"
+  | "unsubscribed"
+  | "complained"
+  | "failed"
+  | "skipped";
+
+export const RECIPIENT_STATUS_LABELS: Record<RecipientStatus, string> = {
+  pending: "Queued",
+  sent: "Sent",
+  delivered: "Delivered",
+  opened: "Opened",
+  clicked: "Clicked",
+  replied: "Replied",
+  bounced: "Bounced",
+  unsubscribed: "Unsubscribed",
+  complained: "Marked as spam",
+  failed: "Failed",
+  skipped: "Skipped",
+};
+
+export type BroadcastRecipient = {
+  id: Id;
+  broadcastId: Id;
+  contactId: Id;
+  /* Denormalised: a sent email is a historical fact and must still read
+     correctly after the contact record changes. */
+  email: string;
+  contactName?: string;
+  companyName?: string;
+  countryCode?: string;
+  status: RecipientStatus;
+  sendAtUtc?: string;
+  sentAt?: string;
+  deliveredAt?: string;
+  firstOpenedAt?: string;
+  lastOpenedAt?: string;
+  firstClickedAt?: string;
+  unsubscribedAt?: string;
+  bouncedAt?: string;
+  openCount: number;
+  clickCount: number;
+  skipReason?: string;
+  error?: string;
+  providerMessageId?: string;
+};
+
+export type BroadcastClick = {
+  id: Id;
+  broadcastId: Id;
+  recipientId: Id;
+  url: string;
+  clickedAt: string;
+};

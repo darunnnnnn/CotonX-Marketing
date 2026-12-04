@@ -1,0 +1,6 @@
+project_id = "cotonex"
+
+# Called by scripts/scan-gmail.ts on a laptop, not by a signed-in person, so
+# its authority is the MARKETING_SCAN_SECRET header rather than a user JWT.
+[functions.marketing-mailbox-scan]
+verify_jwt = false
