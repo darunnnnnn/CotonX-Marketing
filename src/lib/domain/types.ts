@@ -287,7 +287,19 @@ export type Broadcast = {
   name: string;
   subject: string;
   preheader?: string;
+  /**
+   * The text/plain part. On a designed broadcast it is generated from the
+   * blocks on every save, so it is never out of step with what was built.
+   */
   body: string;
+  /**
+   * The block document, when this was built in the designer. Absent means a
+   * plain-text letter, which is still a first-class way to send.
+   *
+   * Typed loosely here on purpose: domain/types.ts is the schema and must not
+   * depend on the email renderer. The editor and the renderer narrow it.
+   */
+  design?: unknown;
   fromName?: string;
   fromEmail?: string;
   replyTo?: string;

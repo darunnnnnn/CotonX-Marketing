@@ -95,6 +95,34 @@ export async function runSendNow(broadcastId: Id, batch = 50): Promise<SendTick>
   return data;
 }
 
+/**
+ * Sends one copy of a broadcast to a single address.
+ *
+ * Returns the problem as a string rather than throwing: the caller is a
+ * button in the designer, and every outcome it can report is something the
+ * person can read and act on — a missing from address, no provider
+ * configured, a provider that refused the address. None of those is
+ * exceptional enough to unwind the editor.
+ */
+export async function sendTestEmail(broadcastId: Id, to: string): Promise<string | undefined> {
+  try {
+    const { data, error } = await supabase.functions.invoke<{ error?: string; test?: boolean }>(
+      "broadcast-send",
+      { body: { broadcastId, test: { to } } },
+    );
+
+    if (error) {
+      const detail = await detailOf(error);
+      return detail ?? error.message;
+    }
+    if (data?.error) return data.error;
+    if (!data?.test) return "The worker did not confirm the test was sent.";
+    return undefined;
+  } catch (problem: unknown) {
+    return problem instanceof Error ? problem.message : String(problem);
+  }
+}
+
 export type SchedulerStatus = {
   /** The project URL and service key are in Vault, so the dispatcher can run. */
   secretsSet: boolean;

@@ -13,7 +13,8 @@
  */
 
 import { repo } from "../domain/repository";
-import { renderMessage } from "../campaign/broadcast";
+import { loadMarketingIntelligence } from "../marketing/audienceSource";
+import { composeMessage } from "./compose";
 import { activeProvider } from "./provider";
 import type {
   Broadcast,
@@ -63,6 +64,13 @@ export async function sendBroadcast(
   const recipients = await repo.listRecipients(broadcast.id);
   const pending = recipients.filter((row) => row.status === "pending");
 
+  /* What the scan learned about these buyers — stage, interests, samples,
+     quotations, orders — fetched once for the whole run rather than per
+     message. Without it every field outside the six on the contact record
+     would fall back, and a message written against a real buyer in the
+     composer would arrive hollowed out. */
+  const intelligence = await loadMarketingIntelligence(pending.map((row) => row.email));
+
   const progress: SendProgress = {
     total: pending.length,
     attempted: 0,
@@ -95,13 +103,35 @@ export async function sendBroadcast(
     }
 
     const company = companyById.get(contact.companyId);
-    const message = renderMessage(broadcast, contact, company);
+    const known = intelligence.get(recipient.email.toLowerCase());
+
+    /* Absolute, and checked here as well as in the audience: an audience is
+       resolved when the send is built and a buyer can ask to be removed
+       between then and the message leaving. */
+    if (known?.optedOut) {
+      await repo.updateRecipient(recipient.id, {
+        status: "skipped",
+        skipReason: "Asked us in writing to stop",
+      });
+      onProgress?.({ ...progress });
+      continue;
+    }
+
+    const message = composeMessage({
+      broadcast,
+      contact,
+      company,
+      intelligence: known,
+      senderName: broadcast.fromName ?? "Cotonex",
+      senderAddress: broadcast.fromEmail ?? "",
+    });
 
     const result = await activeProvider.send({
       to: recipient.email,
       toName: recipient.contactName,
       subject: message.subject,
-      body: message.body,
+      body: message.text,
+      html: message.html,
       attachments: [],
       channel: broadcast.channel,
       /* stepId is empty: a broadcast has no sequence step. The field stays in

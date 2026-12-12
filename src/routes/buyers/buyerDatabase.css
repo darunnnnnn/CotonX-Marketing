@@ -1,0 +1,589 @@
+/* Buyer list. Built from the shared tokens, so a theme change reaches it and
+   it reads as part of the app rather than a bolt-on. The label/value rows
+   and evidence quotes defined here are reused by the buyer page. */
+
+.bd-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: var(--s-4);
+  margin-bottom: var(--s-6);
+}
+
+/* ------------------------------------------------------------ filters -- */
+
+.bd-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-4) var(--s-5);
+  border-bottom: 1px solid var(--c-border);
+  background: var(--c-surface-sunken);
+}
+
+.bd-search {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  flex: 1 1 280px;
+  min-width: 220px;
+  padding: 0 var(--s-3);
+  height: 36px;
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-md);
+  color: var(--c-text-muted);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.bd-search:focus-within {
+  border-color: var(--c-brand-500);
+  box-shadow: 0 0 0 3px var(--c-brand-50);
+}
+
+.bd-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--c-text);
+}
+
+.bd-search button {
+  display: inline-flex;
+  border: 0;
+  background: none;
+  padding: 2px;
+  border-radius: var(--r-full);
+  color: var(--c-text-muted);
+  cursor: pointer;
+}
+
+.bd-search button:hover {
+  background: var(--c-surface-hover);
+  color: var(--c-text);
+}
+
+.bd-filters__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.bd-filters select {
+  height: 36px;
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--c-text);
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-md);
+  padding: 0 var(--s-3);
+  cursor: pointer;
+}
+
+.bd-filters select:focus-visible,
+.bd-toggle:focus-visible {
+  outline: 2px solid var(--c-brand-500);
+  outline-offset: 1px;
+}
+
+.bd-filters__sep {
+  width: 1px;
+  height: 22px;
+  margin: 0 var(--s-1);
+  background: var(--c-border);
+}
+
+/* On/off filters as pills: a checkbox and its label read as a form, a pill
+   reads as a filter that is either applied or not. */
+.bd-toggle {
+  height: 32px;
+  padding: 0 var(--s-3);
+  font: inherit;
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--c-text-muted);
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-full);
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.bd-toggle:hover {
+  color: var(--c-text);
+  border-color: var(--c-border-strong);
+}
+
+.bd-toggle--on {
+  color: var(--c-brand-700);
+  background: var(--c-brand-50);
+  border-color: var(--c-brand-500);
+}
+
+/* -------------------------------------------------------------- table -- */
+
+.bd-table td {
+  vertical-align: middle;
+}
+
+.bd-row {
+  transition: background 0.12s;
+}
+
+.bd-row:hover > td {
+  background: var(--c-surface-hover);
+}
+
+.bd-name {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  color: inherit;
+  text-decoration: none;
+}
+
+.bd-name__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bd-name__text b {
+  color: var(--c-text);
+  font-weight: 600;
+}
+
+.bd-name__text span {
+  font-size: var(--fs-xs);
+  color: var(--c-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bd-name:hover b {
+  color: var(--c-brand-500);
+}
+
+.bd-avatar {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--r-full);
+  background: var(--c-brand-50);
+  color: var(--c-brand-700);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.bd-muted {
+  color: var(--c-text-muted);
+}
+
+.bd-num {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.bd-open {
+  text-align: right;
+}
+
+.bd-open__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 10px 6px 12px;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--c-brand-700);
+  text-decoration: none;
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  transition: all 0.15s;
+}
+
+.bd-row:hover .bd-open__btn,
+.bd-open__btn:hover {
+  background: var(--c-brand-50);
+  border-color: var(--c-brand-100);
+}
+
+/* ------------------------------------------------ label / value rows -- */
+
+.bd-fields {
+  display: grid;
+  gap: var(--s-3);
+  margin: 0;
+}
+
+/* Label and value on one line, label a fixed width, so the values form a
+   column the eye can run down. */
+.bd-field {
+  display: grid;
+  grid-template-columns: 120px 1fr;
+  gap: var(--s-3);
+  align-items: baseline;
+  font-size: var(--fs-sm);
+}
+
+.bd-field dt {
+  color: var(--c-text-muted);
+  font-size: var(--fs-xs);
+}
+
+.bd-field dd {
+  margin: 0;
+  color: var(--c-text);
+  overflow-wrap: anywhere;
+}
+
+/* ------------------------------------------------------------ evidence -- */
+
+.bd-quotes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: var(--s-4);
+}
+
+.bd-quote__field {
+  display: block;
+  margin-bottom: var(--s-3);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--c-text-muted);
+}
+
+/* The quote is the whole point: a value nobody can trace is a value nobody
+   should act on. Shown verbatim, with the mail it came from. */
+.bd-quotes blockquote {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 0 var(--s-3);
+  padding: var(--s-3) var(--s-3) var(--s-3) var(--s-4);
+  border-left: 2px solid var(--c-brand-500);
+  background: var(--c-surface-sunken);
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+  font-size: var(--fs-sm);
+}
+
+.bd-quotes blockquote:last-child {
+  margin-bottom: 0;
+}
+
+.bd-quotes blockquote b {
+  color: var(--c-text);
+}
+
+.bd-quotes blockquote span {
+  color: var(--c-text-secondary, var(--c-text-muted));
+  font-style: italic;
+  overflow-wrap: anywhere;
+}
+
+.bd-quotes blockquote cite {
+  font-size: var(--fs-xs);
+  font-style: normal;
+  color: var(--c-text-muted);
+}
+
+/* -------------------------------------------------------------- pager -- */
+
+.bd-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-4);
+  padding: var(--s-4);
+  border-top: 1px solid var(--c-border);
+  font-size: var(--fs-sm);
+  color: var(--c-text-muted);
+}
+
+/* ------------------------------------------------------------- signin -- */
+
+.bd-signin {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+  max-width: 380px;
+}
+
+.bd-signin__note {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--c-text-muted);
+}
+
+.bd-signin label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  font-size: var(--fs-sm);
+}
+
+.bd-signin label span {
+  color: var(--c-text-muted);
+  font-size: var(--fs-xs);
+}
+
+.bd-signin input {
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--c-text);
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-sm);
+  padding: var(--s-2) var(--s-3);
+}
+
+.bd-signin input:focus-visible {
+  outline: 2px solid var(--c-brand-500);
+  outline-offset: 1px;
+}
+
+/* ============================================================ layout ==== */
+
+.bd {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-5);
+}
+
+.bd .bd-tiles {
+  margin-bottom: 0;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+}
+
+.bd-prelim {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin: 0;
+  padding: var(--s-2) var(--s-4);
+  font-size: var(--fs-sm);
+  color: var(--c-amber-ink);
+  background: var(--c-amber-tint);
+  border-radius: var(--r-md);
+}
+
+/* --------------------------------------------------------- quick views -- */
+
+/* One row that scrolls sideways on a narrow window, rather than wrapping
+   into a block of buttons nobody can scan. */
+.bd-views {
+  display: flex;
+  gap: var(--s-2);
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: thin;
+}
+
+.bd-view {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  flex: none;
+  height: 34px;
+  padding: 0 var(--s-2) 0 var(--s-3);
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  color: var(--c-text-secondary, var(--c-text));
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-full);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s;
+}
+
+.bd-view:hover {
+  border-color: var(--c-border-strong);
+  color: var(--c-text);
+}
+
+.bd-view--on,
+.bd-view--on:hover {
+  color: var(--c-text-on-brand, #fff);
+  background: var(--c-brand-500);
+  border-color: var(--c-brand-500);
+}
+
+.bd-view__n {
+  min-width: 22px;
+  padding: 1px 7px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--c-text-muted);
+  background: var(--c-surface-sunken);
+  border-radius: var(--r-full);
+}
+
+.bd-view--on .bd-view__n {
+  color: var(--c-brand-700);
+  background: var(--c-surface);
+}
+
+.bd-view:focus-visible {
+  outline: 2px solid var(--c-brand-500);
+  outline-offset: 2px;
+}
+
+/* ------------------------------------------------------ filter extras -- */
+
+.bd-filters {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.bd-filters__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.bd-search--sm {
+  flex: 0 1 220px;
+  min-width: 170px;
+}
+
+.bd-reset {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 var(--s-3);
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--c-text-muted);
+  background: none;
+  border: 0;
+  border-radius: var(--r-md);
+  cursor: pointer;
+}
+
+.bd-reset:hover {
+  color: var(--c-danger, var(--c-rose-ink));
+  background: var(--c-surface-hover);
+}
+
+.bd-dates {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  color: var(--c-text-muted);
+}
+
+.bd-dates input {
+  height: 36px;
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--c-text);
+  background: var(--c-surface);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-md);
+  padding: 0 var(--s-2);
+}
+
+.bd-loading {
+  margin-left: auto;
+  font-size: var(--fs-xs);
+  color: var(--c-text-muted);
+}
+
+.bd-owe {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--c-amber-ink);
+}
+
+/* ------------------------------------------------------- inactive tile -- */
+
+.bd-inactive {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.bd-inactive > .stat-tile {
+  flex: 1;
+}
+
+.bd-inactive__edit {
+  position: absolute;
+  top: var(--s-3);
+  right: var(--s-3);
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  color: var(--c-text-muted);
+  background: none;
+  border: 0;
+  border-radius: var(--r-full);
+  cursor: pointer;
+}
+
+.bd-inactive__edit:hover {
+  color: var(--c-text);
+  background: var(--c-surface-hover);
+}
+
+.bd-inactive__form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  margin-top: var(--s-2);
+  font-size: var(--fs-xs);
+  color: var(--c-text-muted);
+}
+
+.bd-inactive__form input {
+  width: 72px;
+  height: 30px;
+  font: inherit;
+  font-size: var(--fs-sm);
+  padding: 0 var(--s-2);
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-sm);
+  background: var(--c-surface);
+  color: var(--c-text);
+}
+
+.bd-inactive__form em {
+  flex-basis: 100%;
+  color: var(--c-danger, var(--c-rose-ink));
+}
+
+/* ------------------------------------------------------------ footer -- */
+
+.bd-coverage td {
+  vertical-align: middle;
+}
+
+.bd-foot {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--c-text-muted);
+  text-align: center;
+}

@@ -7,6 +7,8 @@ import { repo } from "../../lib/domain/repository";
 import { broadcastTablesMissing } from "../../lib/domain/broadcastRepository";
 import { MigrationNotice } from "./MigrationNotice";
 import { resolveAudience } from "../../lib/campaign/audience";
+import type { IntelligenceIndex } from "../../lib/campaign/audience";
+import { loadMarketingAudience, loadMarketingIntelligence } from "../../lib/marketing/audienceSource";
 import { EMPTY_AUDIENCE } from "../../lib/domain/types";
 import type { Broadcast, Company, Contact, Suppression } from "../../lib/domain/types";
 import { AudienceStep } from "./AudienceStep";
@@ -47,6 +49,10 @@ export function BroadcastBuilder() {
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [companies, setCompanies] = useState<Company[]>([]);
   const [suppressions, setSuppressions] = useState<Suppression[]>([]);
+  /* What the mailbox scan worked out about each address. Loaded once with
+     the contacts: it feeds the opt-out block, the personalisation preview
+     and the coverage warning, and all three have to agree. */
+  const [intelligence, setIntelligence] = useState<IntelligenceIndex>(new Map());
   const [step, setStep] = useState(0);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -57,15 +63,32 @@ export function BroadcastBuilder() {
     let live = true;
 
     void (async () => {
-      const [contactRows, companyRows, suppressionRows] = await Promise.all([
-        repo.listContacts(),
-        repo.listCompanies(),
+      /* Contacts and companies come from the extracted buyers now, not from
+         the old contacts table: a send drawn from there reached the old list
+         and never the twelve thousand buyers found in the mailboxes.
+         Suppressions stay where they are, since unsubscribes and bounces are
+         recorded by this app's own sending. */
+      const [audienceRows, suppressionRows] = await Promise.all([
+        loadMarketingAudience(),
         repo.listSuppressions(),
       ]);
       if (!live) return;
+      const contactRows = audienceRows.contacts;
       setContacts(contactRows);
-      setCompanies(companyRows);
+      setCompanies(audienceRows.companies);
       setSuppressions(suppressionRows);
+
+      /* Deliberately not awaited with the three above: a slow or failing
+         lookup must not hold up the audience screen. The fields it fills
+         appear as soon as it lands, and fall back until then. */
+      void loadMarketingIntelligence(contactRows.map((row) => row.email))
+        .then((found) => {
+          if (live) setIntelligence(found);
+        })
+        .catch(() => {
+          /* Already logged in the loader. A send without it is a send with
+             fallbacks, not a broken one. */
+        });
 
       if (id) {
         const existing = await repo.getBroadcast(id);
@@ -89,15 +112,26 @@ export function BroadcastBuilder() {
   /* The whole point of the audience step: every filter change recounts
      instantly, in the browser, against the contacts already loaded. */
   const audience = useMemo(
-    () => resolveAudience(broadcast.audience, contacts, companies, suppressions),
-    [broadcast.audience, contacts, companies, suppressions],
+    () =>
+      resolveAudience(
+        broadcast.audience,
+        contacts,
+        companies,
+        suppressions,
+        /* The clock stays inside resolveAudience. Reading it here would be
+           an impure call in render, and the only filter it feeds — "not
+           contacted in N days" — does not need millisecond agreement. */
+        undefined,
+        intelligence,
+      ),
+    [broadcast.audience, contacts, companies, suppressions, intelligence],
   );
 
   /* Approving contacts for sending changes rows this screen is holding in
      memory, so it has to re-read them. Only the contacts: approving cannot
      change a company or a suppression. */
   const reloadContacts = useCallback(async () => {
-    setContacts(await repo.listContacts());
+    setContacts((await loadMarketingAudience()).contacts);
   }, []);
 
   const patch = useCallback((changes: Partial<Broadcast>) => {

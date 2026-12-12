@@ -32,8 +32,7 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 import type { SupabaseClient } from "jsr:@supabase/supabase-js@2";
 import { availability, chooseProvider } from "../_shared/providers.ts";
 import type { ProviderChoice, ServerProvider } from "../_shared/providers.ts";
-import { renderMessage } from "../../../src/lib/campaign/broadcast.ts";
-import { buildOutgoing } from "../../../src/lib/sending/message.ts";
+import { composeMessage } from "../../../src/lib/sending/compose.ts";
 
 /* How long one invocation works before handing the rest back to the
    scheduler. Edge Functions are cut off at 150 seconds; stopping well short
@@ -62,6 +61,7 @@ type BroadcastRow = {
   track_clicks: boolean;
   simulated: boolean;
   started_at: string | null;
+  design: unknown;
 };
 
 type RecipientRow = {
@@ -86,6 +86,10 @@ type ContactRow = {
 
 type CompanyRow = { id: string; name: string; country: string | null };
 
+/* What the mailbox scan recorded about an address. Only the columns the
+   merge fields and the opt-out check actually read. */
+type SenderRow = Record<string, unknown> & { email: string; opted_out: boolean | null };
+
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
     status,
@@ -95,6 +99,20 @@ const json = (body: unknown, status = 200) =>
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const env = (name: string) => Deno.env.get(name) ?? undefined;
+
+/* The buyers moved to the ERP project, where the mailbox scan writes them.
+   The broadcast tables stayed here. So the worker reads from both: the
+   recipient rows and suppressions from this project, and the buyer — name,
+   company, merge data and, above all, the opt-out flag — from that one.
+   Created once per cold start, and only if both secrets are set. */
+let marketingClient: SupabaseClient | null | undefined;
+function marketingDb(): SupabaseClient | null {
+  if (marketingClient !== undefined) return marketingClient;
+  const url = env("MARKETING_SUPABASE_URL");
+  const key = env("MARKETING_SERVICE_ROLE_KEY");
+  marketingClient = url && key ? createClient(url, key, { auth: { persistSession: false } }) : null;
+  return marketingClient;
+}
 
 Deno.serve(async (request: Request) => {
   const serviceKey = env("SUPABASE_SERVICE_ROLE_KEY");
@@ -122,7 +140,7 @@ Deno.serve(async (request: Request) => {
     return json({ error: "Use POST to send, GET to read provider status." }, 405);
   }
 
-  let body: { broadcastId?: string; batch?: number };
+  let body: { broadcastId?: string; batch?: number; test?: { to?: string } };
   try {
     body = (await request.json()) as typeof body;
   } catch {
@@ -134,6 +152,18 @@ Deno.serve(async (request: Request) => {
   }
 
   const db = createClient(url, serviceKey, { auth: { persistSession: false } });
+
+  /* A test send. One message, to one address the person typed, with example
+     merge values — and no recipient rows, no status changes, no events. A
+     test that moved the broadcast's state would be a test that cannot be run
+     twice, and nobody would trust it. */
+  if (body.test?.to) {
+    try {
+      return json(await sendTest(db, body.broadcastId, body.test.to, providerEnv));
+    } catch (problem: unknown) {
+      return json({ error: problem instanceof Error ? problem.message : String(problem) }, 400);
+    }
+  }
 
   try {
     const result = await runSend(db, body.broadcastId, providerEnv, trackingBase(url));
@@ -155,6 +185,105 @@ Deno.serve(async (request: Request) => {
   }
 });
 
+/* Only the columns a test needs. Typing the query as the full BroadcastRow
+   while selecting a subset would describe fields that are not there. */
+type TestRow = Pick<
+  BroadcastRow,
+  | "id"
+  | "name"
+  | "subject"
+  | "preheader"
+  | "body"
+  | "from_name"
+  | "from_email"
+  | "reply_to"
+  | "provider"
+  | "sending_mailbox"
+  | "design"
+>;
+
+/**
+ * Sends one copy of the broadcast to a single address.
+ *
+ * Merge fields resolve to their examples rather than to a real buyer: the
+ * point of a test is to check the design, and pulling a live contact into it
+ * would put one buyer's name and order history into a message that then sits
+ * in a shared team inbox.
+ *
+ * Tracking is deliberately off. A test must not add opens and clicks to the
+ * campaign's figures, and the unsubscribe link in a test message must not be
+ * able to remove a real recipient — with no recipient id there is nothing
+ * for it to remove.
+ */
+async function sendTest(
+  db: SupabaseClient,
+  broadcastId: string,
+  to: string,
+  providerEnv: { resendApiKey?: string; serviceAccountKey?: string },
+) {
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) {
+    throw new Error(`"${to}" is not an email address.`);
+  }
+
+  const { data: broadcast, error } = await db
+    .from("broadcasts")
+    .select(
+      "id, name, subject, preheader, body, from_name, from_email, reply_to, provider, " +
+        "sending_mailbox, design",
+    )
+    .eq("id", broadcastId)
+    .maybeSingle<TestRow>();
+
+  if (error) throw new Error(error.message);
+  if (!broadcast) throw new Error("That broadcast no longer exists.");
+
+  const fromAddress =
+    broadcast.provider === "gmail"
+      ? (broadcast.sending_mailbox ?? broadcast.from_email ?? "")
+      : (broadcast.from_email ?? "");
+
+  if (!fromAddress) throw new Error("Set the address this is sent from first.");
+
+  const provider = chooseProvider(broadcast.provider, fromAddress, providerEnv);
+  if (provider.id === "simulated") {
+    throw new Error(
+      "No sending provider is configured, so a test cannot actually be delivered. " +
+        "Set RESEND_API_KEY or GOOGLE_SERVICE_ACCOUNT_KEY first.",
+    );
+  }
+
+  const outgoing = composeMessage({
+    broadcast: {
+      subject: `[Test] ${broadcast.subject}`,
+      body: broadcast.body,
+      preheader: broadcast.preheader ?? undefined,
+      fromName: broadcast.from_name ?? undefined,
+      fromEmail: fromAddress,
+      replyTo: broadcast.reply_to ?? undefined,
+      design: broadcast.design,
+    },
+    contact: { name: "Aylin Demir", email: to, designation: "Head of Sourcing" },
+    company: { name: "Demir Tekstil", country: "Turkey", countryCode: "TR" },
+    senderName: broadcast.from_name ?? "Cotonex",
+    senderAddress: fromAddress,
+    senderLocation: env("BROADCAST_SENDER_LOCATION"),
+  });
+
+  const outcome = await provider.send({
+    to,
+    from: fromAddress,
+    fromName: broadcast.from_name ?? undefined,
+    replyTo: broadcast.reply_to ?? undefined,
+    subject: outgoing.subject,
+    text: outgoing.text,
+    html: outgoing.html,
+    headers: outgoing.headers,
+  });
+
+  if (!outcome.ok) throw new Error(outcome.error);
+  return { test: true, to, provider: provider.id };
+}
+
 const trackingBase = (projectUrl: string) =>
   env("BROADCAST_TRACK_BASE") ?? `${projectUrl.replace(/\/$/, "")}/functions/v1/broadcast-track`;
 
@@ -168,7 +297,7 @@ async function runSend(
     .from("broadcasts")
     .select(
       "id, name, subject, preheader, body, from_name, from_email, reply_to, status, " +
-        "provider, sending_mailbox, track_opens, track_clicks, simulated, started_at",
+        "provider, sending_mailbox, track_opens, track_clicks, simulated, started_at, design",
     )
     .eq("id", broadcastId)
     .maybeSingle<BroadcastRow>();
@@ -255,7 +384,8 @@ async function runSend(
       /* Re-checked here, not trusted from when the audience was built. Between
          then and now someone may have replied, unsubscribed or been marked
          do-not-contact, and the frozen recipient list does not know. */
-      const stop = optOutReason(recipient, contact, context.suppressed);
+      const known = context.intelligence.get(recipient.email.toLowerCase());
+      const stop = optOutReason(recipient, contact, context.suppressed, known);
       if (stop) {
         await db
           .from("broadcast_recipients")
@@ -265,24 +395,32 @@ async function runSend(
         continue;
       }
 
-      const rendered = renderMessage(
-        { subject: broadcast.subject, body: broadcast.body, preheader: broadcast.preheader ?? undefined },
-        {
+      /* One composer for both send routes. A designed broadcast renders its
+         blocks here; a plain one renders the letter layout. Either way the
+         footer, the unsubscribe link and the pixel come from the same place
+         the in-browser path uses. */
+      const outgoing = composeMessage({
+        broadcast: {
+          subject: broadcast.subject,
+          body: broadcast.body,
+          preheader: broadcast.preheader ?? undefined,
+          fromName: broadcast.from_name ?? undefined,
+          fromEmail: fromAddress,
+          replyTo: broadcast.reply_to ?? undefined,
+          design: broadcast.design,
+        },
+        contact: {
           name: contact?.name ?? recipient.contact_name ?? undefined,
           email: recipient.email,
           designation: contact?.designation ?? undefined,
           roleCategory: contact?.role_category ?? undefined,
         },
-        {
+        company: {
           name: company?.name ?? recipient.company_name ?? "",
           country: company?.country ?? "",
+          countryCode: recipient.country_code ?? undefined,
         },
-      );
-
-      const outgoing = buildOutgoing({
-        subject: rendered.subject,
-        body: rendered.body,
-        preheader: rendered.preheader,
+        intelligence: toIntelligence(known),
         senderName: broadcast.from_name ?? "Cotonex",
         senderAddress: fromAddress,
         senderLocation: env("BROADCAST_SENDER_LOCATION"),
@@ -326,7 +464,10 @@ async function runSend(
           .eq("id", recipient.id);
 
         /* The contact has to move too, or tomorrow's "not contacted in 30
-           days" audience would include everyone mailed today. */
+           days" audience would include everyone mailed today. For a buyer
+           from the new database these match no row and change nothing;
+           their last-contact date comes from the next mailbox scan, which
+           sees this message in the Sent folder. */
         await db
           .from("contacts")
           .update({ last_touch_at: at })
@@ -418,6 +559,26 @@ async function loadContext(db: SupabaseClient, batch: RecipientRow[]) {
     ((companyRows ?? []) as CompanyRow[]).map((row) => [row.id, row]),
   );
 
+  /* The scan's view of these buyers: the opt-out flag, and everything the
+     merge fields personalise from. Without it the worker would send the
+     fallback text for every field outside the contact row, and — worse —
+     would mail a buyer who has asked in writing to be left alone. */
+  const { data: senderRows } = await db
+    .from("discovered_senders")
+    .select(
+      "email, opted_out, stage, stage_tags, product_interests, materials, certifications, " +
+        "specifications, samples, quotations, orders, next_action, lead_source, website, city, " +
+        "address, whatsapp, company_type, other_emails, last_subject, summary, " +
+        "first_contact_at, last_message_at, last_reply_at, thread_count, mails, enquiries",
+    )
+    .in("email", emails);
+
+  const intelligence = new Map<string, SenderRow>(
+    ((senderRows ?? []) as SenderRow[]).map((row) => [String(row.email).toLowerCase(), row]),
+  );
+
+  await mergeMarketingBuyers(contactIds, emails, contacts, companies, intelligence);
+
   const { data: suppressionRows } = await db
     .from("suppressions")
     .select("value, scope")
@@ -436,7 +597,143 @@ async function loadContext(db: SupabaseClient, batch: RecipientRow[]) {
     ),
   );
 
-  return { contacts, companies, suppressed };
+  return { contacts, companies, suppressed, intelligence };
+}
+
+/**
+ * Recipients chosen from the new buyer database carry a marketing_buyers id
+ * as their contact_id, which the old contacts table has never heard of.
+ * Without this, every one of them was skipped as "the contact record no
+ * longer exists" — nothing would ever send.
+ *
+ * The opt-out flag is the reason this has to be read at send time rather
+ * than trusted from when the audience was built: a buyer who wrote "please
+ * remove me" yesterday must not be mailed today. It is copied onto both the
+ * contact (do_not_contact) and the intelligence row (opted_out), so either
+ * check in optOutReason stops the send.
+ *
+ * If the buyer database is not configured, nothing is added, and those
+ * recipients are skipped as before: failing closed, never open.
+ */
+async function mergeMarketingBuyers(
+  contactIds: string[],
+  emails: string[],
+  contacts: Map<string, ContactRow>,
+  companies: Map<string, CompanyRow>,
+  intelligence: Map<string, SenderRow>,
+) {
+  const mdb = marketingDb();
+  if (!mdb) return;
+
+  const missing = contactIds.filter((id) => !contacts.has(id));
+  const filters = [
+    missing.length ? `id.in.(${missing.map(quote).join(",")})` : null,
+    emails.length ? `email.in.(${emails.map(quote).join(",")})` : null,
+  ].filter(Boolean);
+  if (filters.length === 0) return;
+
+  const { data, error } = await mdb
+    .from("marketing_buyers")
+    .select(
+      "id, email, full_name, designation, company_id, opted_out, stage, stage_tags, products, " +
+        "product_categories, materials, certifications, other_specs, next_action, source, whatsapp, " +
+        "other_emails, last_subject, summary, first_contact_at, last_email_at, last_reply_at, " +
+        "thread_count, message_count, inbound_count, " +
+        "marketing_companies(id, name, country, city, address, website, company_type)",
+    )
+    .or(filters.join(","));
+
+  /* A read failure here must stop the batch, not let it send blind: the
+     opt-out flag is in these rows. */
+  if (error) throw new Error(`Could not read the buyer database: ${error.message}`);
+
+  for (const row of (data ?? []) as Record<string, any>[]) {
+    const company = row.marketing_companies as Record<string, any> | null;
+    if (company?.id && !companies.has(company.id)) {
+      companies.set(company.id, { id: company.id, name: company.name ?? "", country: company.country ?? null });
+    }
+
+    if (!contacts.has(row.id)) {
+      contacts.set(row.id, {
+        id: row.id,
+        name: row.full_name ?? null,
+        email: row.email,
+        designation: row.designation ?? null,
+        role_category: null,
+        company_id: company?.id ?? null,
+        do_not_contact: row.opted_out === true,
+      });
+    }
+
+    const email = String(row.email).toLowerCase();
+    const prior = intelligence.get(email);
+    intelligence.set(email, {
+      ...(prior ?? {}),
+      email,
+      /* Either source saying "stop" is enough. */
+      opted_out: row.opted_out === true || prior?.opted_out === true,
+      stage: row.stage,
+      stage_tags: row.stage_tags,
+      product_interests: [...(row.product_categories ?? []), ...(row.products ?? [])],
+      materials: row.materials,
+      certifications: row.certifications,
+      specifications: row.other_specs,
+      next_action: row.next_action,
+      lead_source: row.source,
+      website: company?.website,
+      city: company?.city,
+      address: company?.address,
+      whatsapp: row.whatsapp,
+      company_type: company?.company_type,
+      other_emails: row.other_emails,
+      last_subject: row.last_subject,
+      summary: row.summary,
+      first_contact_at: row.first_contact_at,
+      last_message_at: row.last_email_at,
+      last_reply_at: row.last_reply_at,
+      thread_count: row.thread_count,
+      mails: row.message_count,
+      enquiries: row.inbound_count,
+    });
+  }
+}
+
+/* snake_case row to the camelCase shape the merge catalogue reads. */
+function toIntelligence(row: SenderRow | undefined) {
+  if (!row) return undefined;
+  const list = (value: unknown) => (Array.isArray(value) ? (value as string[]) : undefined);
+  const rows = (value: unknown) => (Array.isArray(value) ? (value as unknown[]) : undefined);
+  const text = (value: unknown) => (typeof value === "string" && value ? value : undefined);
+  const num = (value: unknown) => (typeof value === "number" ? value : undefined);
+
+  return {
+    stage: text(row.stage) as never,
+    stageTags: list(row.stage_tags) as never,
+    productInterests: list(row.product_interests),
+    materials: list(row.materials),
+    certifications: list(row.certifications),
+    specifications: list(row.specifications),
+    samples: rows(row.samples),
+    quotations: rows(row.quotations),
+    orders: rows(row.orders),
+    nextAction: (row.next_action ?? undefined) as never,
+    leadSource: text(row.lead_source) as never,
+    website: text(row.website),
+    city: text(row.city),
+    address: text(row.address),
+    whatsapp: text(row.whatsapp),
+    companyType: text(row.company_type),
+    otherEmails: list(row.other_emails),
+    lastSubject: text(row.last_subject),
+    summary: text(row.summary),
+    firstContactAt: text(row.first_contact_at),
+    lastMessageAt: text(row.last_message_at),
+    lastReplyAt: text(row.last_reply_at),
+    threadCount: num(row.thread_count),
+    mails: num(row.mails),
+    enquiries: num(row.enquiries),
+    optedOut: row.opted_out === true,
+  };
 }
 
 /* PostgREST's in-filter is comma-separated, so a value containing a comma has
@@ -448,7 +745,11 @@ function optOutReason(
   recipient: RecipientRow,
   contact: ContactRow | undefined,
   suppressed: Set<string>,
+  known?: SenderRow,
 ): string | null {
+  /* Absolute, and checked before anything else: the migration calls an
+     opt-out "absolute" and the campaign code has to mean it. */
+  if (known?.opted_out === true) return "Asked us in writing to stop";
   if (!contact) return "The contact record no longer exists";
   if (contact.do_not_contact) return "Marked do-not-contact since the audience was built";
 

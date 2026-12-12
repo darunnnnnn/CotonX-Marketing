@@ -10,9 +10,9 @@
 // copied out of the table is unreadable anywhere but here. Running the read
 // here spends the access people have already given instead of asking eight
 // employees to authorise a second app.
-//
+
 // WHAT IT DOES NOT DO
-//
+
 // It writes nothing. Not to this database, not to Gmail. It reads
 // email_integrations, reads Gmail read-only, and returns JSON to its caller,
 // which stores the results in the separate Marketing CotonX project. Keeping
@@ -334,6 +334,66 @@ function trim(text: string, head = 1500, tail = 2500): string {
   return `${text.slice(0, head)}\n\n[...]\n\n${text.slice(-tail)}`;
 }
 
+/* The full text, for reading rather than for extraction. trim() above is
+   right for the model and wrong for a person: the client asked to open the
+   original email, and a quotation table in the middle of a long message is
+   exactly what trim() removes. Capped so one pathological message cannot
+   fill the database. */
+const FULL_CAP = 200_000;
+
+/**
+ * Every attachment on a message, without downloading any of them.
+ *
+ * Gmail's attachmentId is not stable between fetches, so the partId is kept
+ * too: mode=attachment finds the part again by it. Inline images — the logo
+ * in a signature, embedded screenshots — are marked, because they are
+ * attachments to Gmail and noise to a merchandiser looking for a PO.
+ */
+function attachmentsOf(payload) {
+  const out = [];
+  const walk = (part) => {
+    if (!part) return;
+    if (part.filename && part.body?.attachmentId) {
+      const header = (name) =>
+        (part.headers || []).find((h) => (h.name || "").toLowerCase() === name)?.value || "";
+      out.push({
+        partId: part.partId ?? null,
+        filename: part.filename,
+        mimeType: part.mimeType || "application/octet-stream",
+        size: part.body.size ?? null,
+        attachmentId: part.body.attachmentId,
+        /* Only an image can be decoration. Some clients give every part a
+           Content-ID, real attachments included, so a PDF or spreadsheet is
+           never treated as inline whatever its headers say. */
+        inline:
+          (part.mimeType || "").startsWith("image/") &&
+          !/^attachment/i.test(header("content-disposition")) &&
+          (/^inline/i.test(header("content-disposition")) || Boolean(header("content-id"))),
+      });
+    }
+    for (const child of part.parts || []) walk(child);
+  };
+  walk(payload);
+  return out;
+}
+
+function findPart(payload, partId: string) {
+  const walk = (part) => {
+    if (!part) return null;
+    if (part.partId === partId) return part;
+    for (const child of part.parts || []) {
+      const found = walk(child);
+      if (found) return found;
+    }
+    return null;
+  };
+  return walk(payload);
+}
+
+/* One file is returned per call at most this large. Larger ones are listed
+   with their size and left in Gmail, linked from the message. */
+const ATTACHMENT_CAP = 15 * 1024 * 1024;
+
 /* --------------------------------------------------------------- main -- */
 
 Deno.serve(async (req) => {
@@ -361,7 +421,7 @@ Deno.serve(async (req) => {
     return json({ error: "Body must be JSON." }, 400);
   }
 
-  const { mailbox, mode = "headers", query = "", pageToken, ids, includeInactive } = body ?? {};
+  const { mailbox, mode = "headers", query = "", pageToken, ids, includeInactive, includeSpamTrash } = body ?? {};
   if (!mailbox) return json({ error: "mailbox is required" }, 400);
 
   /* Clamped, not trusted: a caller that asks for 200 in flight would hurt
@@ -383,12 +443,17 @@ Deno.serve(async (req) => {
       const res = await gmail(`/messages/${encodeURIComponent(id)}?format=full`, token, deadline);
       if (!res.ok) return { id, error: res.status };
       const message = await res.json();
+      const text = bodyText(message.payload);
+      const body = trim(text);
       return {
         id,
         from: headerOf(message.payload, "From"),
         date: message.internalDate ? new Date(Number(message.internalDate)).toISOString() : null,
         subject: headerOf(message.payload, "Subject"),
-        body: trim(bodyText(message.payload)),
+        body,
+        /* Only when trim() cut something, so the common case costs nothing. */
+        full: body === text ? null : text.slice(0, FULL_CAP),
+        attachments: attachmentsOf(message.payload),
       };
     });
 
@@ -401,6 +466,44 @@ Deno.serve(async (req) => {
       remaining: unfinished,
       elapsedMs: Date.now() - started,
     });
+  }
+
+  /* -------------------------------------------------------- attachment -- */
+
+  /* The bytes of specific attachments, by message and part. Read-only like
+     everything here: Gmail's attachments.get changes nothing in the mailbox. */
+  if (mode === "attachment") {
+    const items = body.items;
+    if (!Array.isArray(items) || items.length === 0) {
+      return json({ error: "items [{ id, partId }] is required for mode=attachment" }, 400);
+    }
+
+    const { results, unfinished } = await run(items as { id: string; partId: string }[], async (item) => {
+      const res = await gmail(`/messages/${encodeURIComponent(item.id)}?format=full`, token, deadline);
+      if (!res.ok) return { ...item, error: res.status };
+      const message = await res.json();
+      const part = findPart(message.payload, item.partId);
+      if (!part?.body?.attachmentId) return { ...item, error: "part not found" };
+      if ((part.body.size ?? 0) > ATTACHMENT_CAP) return { ...item, error: "too large", size: part.body.size };
+
+      const att = await gmail(
+        `/messages/${encodeURIComponent(item.id)}/attachments/${encodeURIComponent(part.body.attachmentId)}`,
+        token,
+        deadline,
+      );
+      if (!att.ok) return { ...item, error: att.status };
+      const data = (await att.json()).data as string;
+      return {
+        ...item,
+        filename: part.filename,
+        mimeType: part.mimeType,
+        size: part.body.size ?? null,
+        /* base64url, exactly as Gmail sends it. */
+        data,
+      };
+    });
+
+    return json({ mailbox, inactive, files: results, remaining: unfinished, elapsedMs: Date.now() - started });
   }
 
   /* ----------------------------------------------------------- headers -- */
@@ -418,6 +521,10 @@ Deno.serve(async (req) => {
 
     const params = new URLSearchParams({ maxResults: String(PAGE_SIZE) });
     if (query) params.set("q", query);
+    /* Off unless asked: Spam and Trash are an administrator's opt-in
+       (requirements §1), read like everything else — nothing is moved or
+       restored. Permanently deleted mail is gone and cannot be listed. */
+    if (includeSpamTrash === true) params.set("includeSpamTrash", "true");
     if (cursor) params.set("pageToken", cursor);
 
     const listRes = await gmail(`/messages?${params}`, token, deadline);

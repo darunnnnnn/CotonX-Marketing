@@ -36,6 +36,7 @@ type BroadcastRow = {
   subject: string;
   preheader: string | null;
   body: string;
+  design: unknown;
   from_name: string | null;
   from_email: string | null;
   reply_to: string | null;
@@ -125,6 +126,7 @@ const toBroadcast = (row: BroadcastRow): Broadcast => ({
   subject: row.subject,
   preheader: row.preheader ?? undefined,
   body: row.body,
+  design: row.design ?? undefined,
   fromName: row.from_name ?? undefined,
   fromEmail: row.from_email ?? undefined,
   replyTo: row.reply_to ?? undefined,
@@ -218,6 +220,7 @@ export const supabaseBroadcasts = {
       subject: broadcast.subject,
       preheader: broadcast.preheader ?? null,
       body: broadcast.body,
+      design: broadcast.design ?? null,
       from_name: broadcast.fromName ?? null,
       from_email: broadcast.fromEmail ?? null,
       reply_to: broadcast.replyTo ?? null,

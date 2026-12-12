@@ -1,6 +1,5 @@
 import {
   BarChart3,
-  Building2,
   CalendarClock,
   CheckCircle2,
   Database,
@@ -8,14 +7,11 @@ import {
   LayoutDashboard,
   Inbox,
   Mail,
-  MailCheck,
   Megaphone,
+  PhoneCall,
   Radio,
-  Search,
   Send,
-  Sparkles,
   Settings,
-  Users,
   Workflow,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -25,6 +21,8 @@ export type NavLeaf = {
   to: string;
   icon: LucideIcon;
   count?: number;
+  /** Active only on this exact path, not on the pages under it. */
+  end?: boolean;
 };
 
 export type NavGroup = {
@@ -39,18 +37,7 @@ export const isGroup = (item: NavItem): item is NavGroup => "children" in item;
 
 export const navigation: NavItem[] = [
   { label: "Dashboard", to: "/", icon: LayoutDashboard },
-  {
-    label: "Buyer Database",
-    icon: Database,
-    children: [
-      { label: "Lookup", to: "/buyers/lookup", icon: Search },
-      { label: "Companies", to: "/buyers/companies", icon: Building2 },
-      { label: "Contacts", to: "/buyers/contacts", icon: Users },
-      { label: "Discovery", to: "/buyers/discovery", icon: Sparkles },
-      { label: "Mailboxes", to: "/buyers/mailboxes", icon: MailCheck },
-      { label: "Review Queue", to: "/buyers/review", icon: CheckCircle2 },
-    ],
-  },
+  { label: "Buyer Database", to: "/buyers/database", icon: Database },
   { label: "Segments", to: "/segments", icon: Globe2 },
   {
     label: "Sources",
@@ -67,6 +54,8 @@ export const navigation: NavItem[] = [
     icon: Megaphone,
     children: [
       { label: "Bulk Email", to: "/broadcasts", icon: Send },
+      { label: "AI Calls", to: "/calls", icon: PhoneCall, end: true },
+      { label: "Call Dashboard", to: "/calls/dashboard", icon: BarChart3 },
       { label: "Sequences", to: "/campaigns", icon: Megaphone },
       { label: "Templates", to: "/campaigns/templates", icon: Mail },
       { label: "Approvals", to: "/campaigns/approvals", icon: CheckCircle2 },

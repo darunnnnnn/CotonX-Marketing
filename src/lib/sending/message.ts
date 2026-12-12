@@ -129,9 +129,29 @@ export type OutgoingMessage = {
   headers: Record<string, string>;
 };
 
+/**
+ * A designed email, already rendered by lib/email/render.
+ *
+ * Passed in rather than rendered here, so that this module stays the single
+ * place that owns the footer, the unsubscribe route and the tracking pixel.
+ * A designer that emitted its own complete document would be a second place
+ * those could go missing from, and the unsubscribe link is not optional.
+ */
+export type DesignedBody = {
+  /** The content table. */
+  content: string;
+  /** Dark-mode and mobile rules for the head. */
+  styles: string;
+};
+
 export type BuildOptions = {
   subject: string;
+  /** The plain-text part. With a design, this is generated from the blocks. */
   body: string;
+  /** When present, the HTML part is built from this instead of from `body`. */
+  design?: DesignedBody;
+  /** Page background behind the content table, for a designed email. */
+  pageBackground?: string;
   preheader?: string;
   /** Shown in the footer, because a bulk message has to say who sent it. */
   senderName: string;
@@ -198,19 +218,38 @@ export function buildOutgoing(options: BuildOptions): OutgoingMessage {
         `width="1" height="1" alt="" style="display:block;border:0;width:1px;height:1px" />`
       : "";
 
+  /* A designed email supplies its own content table and its own head rules;
+     a plain one is wrapped in the letter layout this module has always used.
+     Either way the footer and the pixel are appended here, by this function,
+     so there is exactly one code path that can omit them — and it does not. */
+  const page = options.pageBackground ?? (options.design ? "#f4f4f2" : "#ffffff");
+
+  const inner = options.design
+    ? options.design.content +
+      `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="600" ` +
+      `align="center" style="width:600px;max-width:100%;margin:0 auto;">` +
+      `<tr><td style="padding:0 24px 24px;font-family:-apple-system,BlinkMacSystemFont,` +
+      `'Segoe UI',Helvetica,Arial,sans-serif;">${footerHtml}${pixel}</td></tr></table>`
+    : `<div style="max-width:600px;margin:0 auto;padding:24px;` +
+      `font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;` +
+      `font-size:15px;line-height:1.6;color:#1a1a18">` +
+      textToHtml(options.body, tracking) +
+      footerHtml +
+      pixel +
+      `</div>`;
+
   const html =
     `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8" />` +
     `<meta name="viewport" content="width=device-width,initial-scale=1" />` +
-    `<title>${escapeHtml(options.subject)}</title></head>` +
-    `<body style="margin:0;padding:0;background:#ffffff">` +
+    `<meta name="color-scheme" content="light dark" />` +
+    `<meta name="supported-color-schemes" content="light dark" />` +
+    `<title>${escapeHtml(options.subject)}</title>` +
+    (options.design ? `<style>${options.design.styles}</style>` : "") +
+    `</head>` +
+    `<body class="page" style="margin:0;padding:0;background:${page}">` +
     (options.preheader ? preheaderBlock(options.preheader) : "") +
-    `<div style="max-width:600px;margin:0 auto;padding:24px;` +
-    `font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;` +
-    `font-size:15px;line-height:1.6;color:#1a1a18">` +
-    textToHtml(options.body, tracking) +
-    footerHtml +
-    pixel +
-    `</div></body></html>`;
+    inner +
+    `</body></html>`;
 
   const headers: Record<string, string> = {};
   if (unsubscribe) {

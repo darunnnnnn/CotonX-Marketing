@@ -57,7 +57,7 @@ look as that changes.
 | 6 | Tracking, reply-stop, human handoff | done |
 | 7 | Bulk email: audience, composer, server-side sending | built; needs a provider configured — see `docs/sending-setup.md` |
 | 8 | WhatsApp / SMS | modelled |
-| 9 | AI voice agent, warm contacts only | modelled |
+| 9 | AI voice agent, warm contacts only | built; needs Vapi keys — see `docs/voice-setup.md` |
 
 Phases 3 to 6 are built against `memoryRepo`, an in-memory implementation of
 the `Repository` interface seeded with realistic data. Phase 1 swaps in a

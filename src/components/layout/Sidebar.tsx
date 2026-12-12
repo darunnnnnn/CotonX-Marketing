@@ -12,7 +12,7 @@ function Leaf({ item, nested }: { item: NavLeaf; nested?: boolean }) {
     <li>
       <NavLink
         to={item.to}
-        end={item.to === "/"}
+        end={item.to === "/" || item.end}
         className={({ isActive }) => ["sidebar__link", isActive && "is-active"].filter(Boolean).join(" ")}
       >
         <span className="sidebar__icon">

@@ -1,12 +1,9 @@
-import { createBrowserRouter } from "react-router";
+import { createBrowserRouter, Navigate } from "react-router";
 import { AppShell } from "../components/layout/AppShell";
 import { Dashboard } from "./dashboard/Dashboard";
-import { Lookup } from "./buyers/Lookup";
-import { Companies } from "./buyers/Companies";
-import { Contacts } from "./buyers/Contacts";
-import { Review } from "./buyers/Review";
-import { Discovery } from "./buyers/Discovery";
-import { Mailboxes } from "./buyers/Mailboxes";
+import { BuyerDatabase } from "./buyers/BuyerDatabase";
+import { BuyerProfile } from "./buyers/BuyerProfile";
+import { LegacyBuyerMail } from "./buyers/LegacyBuyerMail";
 import { Segments } from "./segments/Segments";
 import { EmailSync } from "./sources/EmailSync";
 import { Apollo } from "./sources/Apollo";
@@ -20,6 +17,10 @@ import { CampaignEditor } from "./campaigns/CampaignEditor";
 import { CampaignDetail } from "./campaigns/CampaignDetail";
 import { Templates } from "./campaigns/Templates";
 import { Approvals } from "./campaigns/Approvals";
+import { Calls } from "./calls/Calls";
+import { CallBuilder } from "./calls/CallBuilder";
+import { CallReport } from "./calls/CallReport";
+import { CallDashboard } from "./calls/CallDashboard";
 import { Schedule } from "./schedule/Schedule";
 import { Activity } from "./activity/Activity";
 import { Channels } from "./channels/Channels";
@@ -32,12 +33,25 @@ export const router = createBrowserRouter([
     children: [
       { index: true, element: <Dashboard /> },
 
-      { path: "buyers/lookup", element: <Lookup /> },
-      { path: "buyers/companies", element: <Companies /> },
-      { path: "buyers/contacts", element: <Contacts /> },
-      { path: "buyers/review", element: <Review /> },
-      { path: "buyers/discovery", element: <Discovery /> },
-      { path: "buyers/mailboxes", element: <Mailboxes /> },
+      { path: "buyers/database", element: <BuyerDatabase /> },
+      { path: "buyers/:buyerId", element: <BuyerProfile /> },
+      { path: "buyers/:buyerId/mail", element: <LegacyBuyerMail /> },
+
+      /* The old buyer screens -- Lookup, Companies, Contacts, Discovery,
+         Mailboxes, Review Queue and Export -- were seven views onto the
+         previous project, built around a score and a human approving each
+         sender. They are gone, replaced by the one page above. Their URLs
+         are kept pointing at it rather than deleted outright: they are in
+         browser histories and bookmarks, and a 404 tells the reader nothing
+         about where the data went. */
+      { path: "buyers", element: <Navigate to="/buyers/database" replace /> },
+      { path: "buyers/lookup", element: <Navigate to="/buyers/database" replace /> },
+      { path: "buyers/companies", element: <Navigate to="/buyers/database" replace /> },
+      { path: "buyers/contacts", element: <Navigate to="/buyers/database" replace /> },
+      { path: "buyers/discovery", element: <Navigate to="/buyers/database" replace /> },
+      { path: "buyers/mailboxes", element: <Navigate to="/buyers/database" replace /> },
+      { path: "buyers/review", element: <Navigate to="/buyers/database" replace /> },
+      { path: "buyers/export", element: <Navigate to="/buyers/database" replace /> },
 
       { path: "segments", element: <Segments /> },
 
@@ -57,6 +71,11 @@ export const router = createBrowserRouter([
       { path: "campaigns/approvals", element: <Approvals /> },
       { path: "campaigns/:id", element: <CampaignDetail /> },
       { path: "campaigns/:id/edit", element: <CampaignEditor /> },
+
+      { path: "calls", element: <Calls /> },
+      { path: "calls/new", element: <CallBuilder /> },
+      { path: "calls/dashboard", element: <CallDashboard /> },
+      { path: "calls/:id", element: <CallReport /> },
 
       { path: "schedule", element: <Schedule /> },
       { path: "activity", element: <Activity /> },

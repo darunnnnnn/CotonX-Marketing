@@ -26,9 +26,11 @@ import type {
   Id,
   Suppression,
 } from "../domain/types";
+import type { MergeIntelligence } from "./mergeFields";
 
 export type BlockReason =
   | "human_owned"
+  | "opted_out"
   | "do_not_contact"
   | "suppressed"
   | "unverified"
@@ -36,6 +38,7 @@ export type BlockReason =
 
 export const BLOCK_LABELS: Record<BlockReason, string> = {
   human_owned: "A human is already talking to them",
+  opted_out: "Asked us in writing to stop",
   do_not_contact: "Marked do-not-contact",
   suppressed: "Unsubscribed or bounced",
   unverified: "Not verified yet",
@@ -44,15 +47,26 @@ export const BLOCK_LABELS: Record<BlockReason, string> = {
 
 export const BLOCK_SHORT: Record<BlockReason, string> = {
   human_owned: "Sales owns",
+  opted_out: "Opted out",
   do_not_contact: "Do not contact",
   suppressed: "Suppressed",
   unverified: "Unverified",
   no_company: "No company",
 };
 
+/** Everything the discovery scan knows about one address, keyed by address. */
+export type IntelligenceIndex = ReadonlyMap<string, MergeIntelligence>;
+
 export type AudienceRow = {
   contact: Contact;
   company?: Company;
+  /**
+   * What the scan worked out about this buyer. Carried on the row so the
+   * composer can preview a personalised line against real data and the send
+   * worker can fill the same fields, from the same source, without a second
+   * lookup that could disagree.
+   */
+  intelligence?: MergeIntelligence;
   /** Why this contact cannot be mailed, if they cannot. */
   blocked?: BlockReason;
   /** Whether this row is in the send as the audience currently stands. */
@@ -95,7 +109,13 @@ export function blockReason(
   contact: Contact,
   company: Company | undefined,
   suppressed: { emails: Set<string>; domains: Set<string> },
+  intelligence?: MergeIntelligence,
 ): BlockReason | undefined {
+  /* An opt-out outranks everything, including "no company record". The
+     requirement calls it absolute, and a row that is blocked for a reason
+     that could later be fixed — add the company, tick verified — would
+     become sendable again the moment somebody fixed it. */
+  if (intelligence?.optedOut) return "opted_out";
   if (!company) return "no_company";
   if (HUMAN_OWNED.includes(contact.status)) return "human_owned";
   if (contact.doNotContact) return "do_not_contact";
@@ -165,6 +185,7 @@ export function resolveAudience(
   companies: Company[],
   suppressions: Suppression[] = [],
   now = Date.now(),
+  intelligence: IntelligenceIndex = new Map(),
 ): Audience {
   const companyById = new Map(companies.map((company) => [company.id, company]));
   const suppressed = suppressionSets(suppressions);
@@ -184,12 +205,14 @@ export function resolveAudience(
     if (!hit && !include.has(contact.id)) continue;
     matched += 1;
 
-    const blocked = blockReason(contact, company, suppressed);
+    const known = intelligence.get(contact.email.toLowerCase());
+    const blocked = blockReason(contact, company, suppressed, known);
     if (blocked) blockedTally[blocked] = (blockedTally[blocked] ?? 0) + 1;
 
     rows.push({
       contact,
       company,
+      intelligence: known,
       blocked,
       /* An explicit untick always wins — including over an explicit tick,
          because unticking is the more recent, more deliberate act. */

@@ -81,6 +81,8 @@ export type Extracted = {
   phone?: string;
   company?: string;
   country?: string;
+  /** The company website, where the signature carries one. */
+  website?: string;
 };
 
 export type Classification = {

@@ -38,6 +38,19 @@ const PHONE_LABEL_RE =
 const COMPANY_SUFFIX_RE =
   /\b(?:gmbh(?:\s*&\s*co\.?\s*kg)?|ag|kg|ohg|mbh|b\.?v\.?|n\.?v\.?|s\.?a\.?r\.?l\.?|s\.?a\.?s\.?|s\.?p\.?a\.?|s\.?r\.?l\.?|s\.?l\.?|ltd|limited|llc|inc|corp|plc|oy|ab|aps|a\/s)\b\.?/i;
 
+/* A website in a signature block.
+ *
+ * Anchored on the host rather than on a scheme, because most signatures write
+ * "www.casabella.it" with no http:// in front of it. Social links are
+ * excluded: a buyer's LinkedIn page is not their company website, and the
+ * requirement asks specifically for the latter.
+ */
+const WEBSITE_RE =
+  /\b(?:https?:\/\/)?www\.[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)+(?:\/[^\s<>"')]*)?|\bhttps?:\/\/[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)+(?:\/[^\s<>"')]*)?/i;
+
+const SOCIAL_HOSTS =
+  /(?:linkedin|facebook|twitter|x\.com|instagram|youtube|wa\.me|whatsapp|t\.me|xing|pinterest|tiktok)(?:[./]|$)/i;
+
 const NOISE_RE =
   /(confidential|disclaimer|privacy|unsubscribe|sent from my|this (?:e-?mail|message)|please consider the environment|registered (?:office|in)|vat\s|ust-?id|handelsregister|kvk)/i;
 
@@ -145,6 +158,16 @@ export function parseSignature(body: string): Extracted {
 
     if (!found.name && looksLikeName(line)) {
       found.name = line;
+    }
+
+    if (!found.website) {
+      const match = WEBSITE_RE.exec(line);
+      const url = match?.[0]?.replace(/[.,;:)]+$/, "");
+      /* An address is not a website, and a social profile is not the company
+         site. Both turn up in the same block as one. */
+      if (url && !url.includes("@") && !SOCIAL_HOSTS.test(url)) {
+        found.website = url;
+      }
     }
   }
 

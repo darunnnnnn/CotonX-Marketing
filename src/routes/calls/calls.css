@@ -1,0 +1,127 @@
+/* AI calling screens. Fields, the country grid and tables are shared. */
+
+.calls-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+}
+
+.calls-actions,
+.calls-test {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+}
+
+.calls-test .field__input {
+  max-width: 320px;
+}
+
+.field__textarea.calls-short {
+  min-height: 84px;
+}
+
+.calls-summary {
+  font-size: var(--fs-lg);
+}
+
+.calls-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--s-4);
+}
+
+.calls-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--c-brand-500);
+  font-size: var(--fs-sm);
+}
+
+.calls-transcript {
+  max-height: 360px;
+  overflow: auto;
+  margin: 0 0 var(--s-3);
+  white-space: pre-wrap;
+  font-family: var(--f-sans);
+  font-size: var(--fs-sm);
+}
+
+/* ------------------------------------------------- choosing who to call -- */
+
+.calls-picker__bar,
+.calls-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3);
+}
+
+.calls-filters {
+  padding: var(--s-4) var(--s-5);
+  border-bottom: 1px solid var(--c-border);
+}
+
+.calls-picker {
+  max-height: 420px;
+  overflow: auto;
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-lg);
+}
+
+.calls-picker tbody tr {
+  cursor: pointer;
+}
+
+.calls-picker tbody tr.is-picked {
+  background: var(--c-surface-hover);
+}
+
+.calls-picker__check {
+  width: 40px;
+}
+
+/* ------------------------------------------------------------ dashboard -- */
+
+.calls-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  gap: var(--s-4);
+}
+
+.calls-share {
+  min-width: 120px;
+}
+
+.calls-empty {
+  padding: var(--s-5);
+  color: var(--c-text-muted);
+}
+
+.calls-brief {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: var(--s-3) var(--s-5);
+  margin: 0 0 var(--s-4);
+}
+
+.calls-brief dt {
+  font-size: var(--fs-sm);
+  color: var(--c-text-muted);
+}
+
+.calls-brief dd {
+  margin: 0;
+}
+
+.calls-pre {
+  white-space: pre-wrap;
+}
+
+.calls-script summary {
+  cursor: pointer;
+  color: var(--c-brand-500);
+}

@@ -8,70 +8,67 @@
  */
 
 import { nextSendSlot } from "../domain/countries";
+import {
+  MERGE_FIELDS,
+  MERGE_FIELDS_BY_GROUP,
+  MERGE_GROUP_LABELS,
+  fieldCoverage,
+  resolveFields,
+  scanTags,
+} from "./mergeFields";
+import type {
+  MergeCompany,
+  MergeContact,
+  MergeField,
+  MergeIntelligence,
+  MergeSource,
+} from "./mergeFields";
 import type {
   Broadcast,
   BroadcastClick,
   BroadcastRecipient,
-  Company,
-  Contact,
   Id,
 } from "../domain/types";
 import type { Audience, AudienceRow } from "./audience";
 
 /* ------------------------------------------------------------- merging -- */
 
-export type MergeTag = {
-  tag: string;
-  label: string;
-  example: string;
-};
-
-/**
- * The merge fields a broadcast body may use. Listed rather than inferred so
- * the composer can offer them and the preview can warn about a tag that will
- * never be filled.
+/*
+ * The field catalogue lives in mergeFields.ts. It is not re-declared here,
+ * because this module used to carry a six-item list of its own and that list
+ * is precisely what fell out of step with the database — the scan learned to
+ * record a buyer's samples, stage, certifications and order history, and the
+ * composer went on offering first name, company and country.
  */
-export const MERGE_TAGS: MergeTag[] = [
-  { tag: "first_name", label: "First name", example: "Aylin" },
-  { tag: "contact_name", label: "Full name", example: "Aylin Demir" },
-  { tag: "company_name", label: "Company", example: "Demir Tekstil" },
-  { tag: "country", label: "Country", example: "Turkey" },
-  { tag: "designation", label: "Job title", example: "Head of Sourcing" },
-  { tag: "email", label: "Email address", example: "aylin@demirtekstil.com" },
-];
 
-const KNOWN_TAGS = new Set(MERGE_TAGS.map((item) => item.tag));
+export type { MergeContact, MergeCompany, MergeIntelligence, MergeSource, MergeField };
+
+export { MERGE_FIELDS, MERGE_FIELDS_BY_GROUP, MERGE_GROUP_LABELS, fieldCoverage };
 
 /**
- * The least a contact has to be for a message to be addressed to them.
- *
- * Narrower than Contact on purpose: the send worker fetches these four
- * columns for a batch of fifty recipients rather than whole records for
- * thirty thousand, and the type is what makes that safe instead of a cast.
+ * The old six-field list, kept as a view over the catalogue so nothing that
+ * imported it breaks. New code should read MERGE_FIELDS_BY_GROUP instead.
  */
-export type MergeContact = Pick<Contact, "name" | "email" | "designation" | "roleCategory">;
-export type MergeCompany = Pick<Company, "name" | "country">;
+export const MERGE_TAGS = MERGE_FIELDS.map(({ tag, label, example }) => ({ tag, label, example }));
+
+export type MergeTag = { tag: string; label: string; example: string };
 
 /**
- * Values for one contact.
+ * Values for one contact — every field the catalogue knows, not a subset.
  *
- * Every fallback is a complete, sendable phrase rather than an empty string.
- * "Hi ," reaching a buyer is worse than a slightly generic greeting, and with
- * a database built from mailbox history a missing first name is common.
+ * Both call shapes are accepted: `mergeValues(source)` for everything, and
+ * the original `mergeValues(contact, company)` for the callers that have
+ * nothing more than those two.
  */
 export function mergeValues(
-  contact: MergeContact,
+  sourceOrContact: MergeSource | MergeContact,
   company?: MergeCompany,
 ): Record<string, string> {
-  const name = contact.name?.trim();
-  return {
-    first_name: name?.split(/\s+/)[0] ?? "there",
-    contact_name: name ?? "there",
-    company_name: company?.name ?? "your team",
-    country: company?.country ?? "your market",
-    designation: contact.designation ?? contact.roleCategory ?? "",
-    email: contact.email,
-  };
+  const source: MergeSource =
+    "contact" in sourceOrContact
+      ? (sourceOrContact as MergeSource)
+      : { contact: sourceOrContact as MergeContact, company };
+  return resolveFields(source);
 }
 
 /** Fills {{merge_tags}}. An unknown tag is left exactly as written. */
@@ -80,11 +77,24 @@ export function fillTags(text: string, values: Record<string, string>): string {
 }
 
 export function renderMessage(
-  broadcast: Pick<Broadcast, "subject" | "body" | "preheader">,
+  broadcast: Pick<Broadcast, "subject" | "body" | "preheader"> &
+    Partial<Pick<Broadcast, "fromName" | "fromEmail" | "replyTo">>,
   contact: MergeContact,
   company?: MergeCompany,
+  intelligence?: MergeIntelligence,
+  now?: Date,
 ): { subject: string; body: string; preheader?: string } {
-  const values = mergeValues(contact, company);
+  const values = resolveFields({
+    contact,
+    company,
+    intelligence,
+    sender: {
+      fromName: broadcast.fromName,
+      fromEmail: broadcast.fromEmail,
+      replyTo: broadcast.replyTo,
+    },
+    now,
+  });
   return {
     subject: fillTags(broadcast.subject, values),
     body: fillTags(broadcast.body, values),
@@ -93,16 +103,17 @@ export function renderMessage(
 }
 
 /** Tags used in the message that nothing will ever fill, so the composer can say so. */
-export function unknownTags(broadcast: Pick<Broadcast, "subject" | "body">): string[] {
-  const found = new Set<string>();
-  const scan = (text: string) => {
-    for (const match of text.matchAll(/\{\{\s*(\w+)\s*\}\}/g)) {
-      if (!KNOWN_TAGS.has(match[1])) found.add(match[1]);
-    }
-  };
-  scan(broadcast.subject);
-  scan(broadcast.body);
-  return [...found];
+export function unknownTags(
+  broadcast: Pick<Broadcast, "subject" | "body"> & Partial<Pick<Broadcast, "preheader">>,
+): string[] {
+  return scanTags(broadcast.subject, broadcast.body, broadcast.preheader).unknown;
+}
+
+/** Tags the message uses that the catalogue can fill. */
+export function usedTags(
+  broadcast: Pick<Broadcast, "subject" | "body"> & Partial<Pick<Broadcast, "preheader">>,
+): string[] {
+  return scanTags(broadcast.subject, broadcast.body, broadcast.preheader).known;
 }
 
 /** Links in the body, so the report can show which ones were clicked. */

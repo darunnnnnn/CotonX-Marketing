@@ -691,3 +691,128 @@
   font-size: var(--fs-sm);
   color: var(--c-success);
 }
+
+/* --------------------------------------------------------- field picker -- */
+
+/* Styled entirely from the existing tokens: this screen gained a component,
+   not a palette. */
+
+.fieldpick {
+  border: 1px solid var(--c-border);
+  border-radius: var(--r-md);
+  background: var(--c-surface-sunken);
+  overflow: hidden;
+}
+
+.fieldpick__search {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  border-bottom: 1px solid var(--c-border);
+  color: var(--c-text-muted);
+  background: var(--c-surface);
+}
+
+.fieldpick__input {
+  flex: 1;
+  border: none;
+  background: none;
+  outline: none;
+  font-family: var(--f-sans);
+  font-size: var(--fs-sm);
+  color: var(--c-text);
+}
+
+.fieldpick__input::placeholder {
+  color: var(--c-text-muted);
+}
+
+/* Capped and scrolled: fifty fields must not push the message box off the
+   screen, which is the field the writer actually came here to use. */
+.fieldpick__groups {
+  max-height: 260px;
+  overflow-y: auto;
+  padding: var(--s-2);
+}
+
+.fieldpick__group + .fieldpick__group {
+  margin-top: var(--s-1);
+}
+
+.fieldpick__heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 6px var(--s-2);
+  border: none;
+  border-radius: var(--r-xs);
+  background: none;
+  font-family: var(--f-sans);
+  font-size: var(--fs-xs);
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--c-text-secondary);
+  cursor: pointer;
+}
+
+.fieldpick__heading:hover {
+  background: var(--c-surface-hover);
+  color: var(--c-brand-700);
+}
+
+.fieldpick__count {
+  font-size: var(--fs-xs);
+  font-weight: 550;
+  letter-spacing: 0;
+  color: var(--c-text-muted);
+}
+
+.fieldpick__list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(188px, 1fr));
+  gap: var(--s-1);
+  padding: var(--s-1) 0 var(--s-2);
+}
+
+.fieldpick__field {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 5px var(--s-2);
+  border: 1px dashed var(--c-border-strong);
+  border-radius: var(--r-xs);
+  background: var(--c-surface);
+  font-family: var(--f-sans);
+  text-align: left;
+  cursor: pointer;
+}
+
+.fieldpick__field:hover {
+  border-style: solid;
+  border-color: var(--c-brand-500);
+  background: var(--c-brand-50);
+}
+
+.fieldpick__label {
+  font-size: var(--fs-sm);
+  font-weight: 550;
+  color: var(--c-text);
+}
+
+/* The resolved value, clipped to one line: it is a hint about what will be
+   inserted, not the content itself. */
+.fieldpick__value {
+  overflow: hidden;
+  font-size: var(--fs-xs);
+  color: var(--c-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fieldpick__value--empty {
+  color: var(--c-text-muted);
+  font-style: italic;
+}

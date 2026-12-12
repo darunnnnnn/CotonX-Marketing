@@ -397,6 +397,11 @@ verify_jwt = false
 [functions.broadcast-events]
 verify_jwt = false
 
+# The calling service reports back without a JWT. The function checks the
+# shared secret sent with each call request and accepts nothing without it.
+[functions.voice-webhook]
+verify_jwt = false
+
 [analytics]
 enabled = true
 port = 54327

@@ -22,6 +22,8 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 
 import { classifyThread, makeContext } from "../src/lib/ingestion/classify.ts";
+import { analyseTrade } from "../src/lib/ingestion/trade.ts";
+import type { TradeMessage } from "../src/lib/ingestion/trade.ts";
 import { classifyMany } from "../src/lib/ingestion/gemini.ts";
 import { detectCountry } from "../src/lib/ingestion/country.ts";
 import { parseSignature } from "../src/lib/ingestion/signature.ts";
@@ -458,6 +460,33 @@ for (const [email, party] of byParty) {
     ? corpus
     : `(They never replied. We wrote to them; our own subject lines are above.)`;
 
+  /* The buying relationship, from every message this correspondent appears
+     on rather than the two whose bodies were fetched. Subjects alone carry a
+     great deal — "Purchase order 8841", "Sample dispatched", "Re: quotation" —
+     and for the majority of senders, whose bodies were never fetched, the
+     subject line is the whole of the evidence. Where a body is held it is
+     used; where it is not, the snippet stands in. */
+  const tradeMessages: TradeMessage[] = party.heads.map((head) => ({
+    id: head.id,
+    threadId: head.threadId,
+    subject: head.subject ?? "",
+    body: unquote(bodies.get(head.id) ?? head.snippet ?? ""),
+    date: head.at ?? new Date(0).toISOString(),
+    inbound: party.wrote.has(head.id),
+  }));
+
+  const trade = analyseTrade(tradeMessages, { email });
+
+  /* Addresses this person also writes from, which §3 asks for. Only ones
+     that look like the same human at the same company: a shared local part
+     at a shared domain is a different contact, not an alias. */
+  const localPart = email.split("@")[0];
+  const otherEmails = [...party.names]
+    .join(" ")
+    .match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi)
+    ?.map((address) => address.toLowerCase())
+    .filter((address) => address !== email && address.split("@")[0] === localPart) ?? [];
+
   results.push({
     email,
     mails: party.heads.length,
@@ -495,6 +524,37 @@ for (const [email, party] of byParty) {
     ],
     subjects,
     evidence,
+
+    /* Everything the trade pass derived. Flattened onto the row because the
+       store below writes one row per sender in one statement. */
+    stage: trade.stage,
+    stageTags: trade.tags,
+    stageReason: trade.stageReason,
+    firstContactAt: trade.firstContactAt,
+    lastMessageAt: trade.lastMessageAt,
+    lastReplyAt: trade.lastReplyAt,
+    lastSubject: trade.lastSubject,
+    threadCount: trade.threadCount,
+    tradeSummary: trade.summary,
+    website: signature.website,
+    companyType: trade.companyType,
+    companyTypeEvidence: trade.companyTypeEvidence,
+    otherEmails,
+    sharedAddress: trade.sharedAddress,
+    productInterests: trade.productInterests,
+    materials: trade.materials,
+    certifications: trade.certifications,
+    specifications: trade.specifications,
+    samples: trade.samples,
+    quotations: trade.quotations,
+    orders: trade.orders,
+    threads: trade.threads,
+    nextAction: trade.nextAction,
+    leadSource: trade.leadSource,
+    leadSourceEvidence: trade.leadSourceEvidence,
+    optedOut: trade.optedOut,
+    optOutEvidence: trade.optOutEvidence,
+    forwardedFrom: trade.forwarded,
   });
 }
 
@@ -723,22 +783,89 @@ const lit = (value: string | number | undefined | null) => {
 };
 const json = (value: unknown) => `'${JSON.stringify(value).replace(/'/g, "''")}'::jsonb`;
 
+/* A text[] literal. Built through the same quote-doubling as everything else
+   here, because a buyer's own words reach these columns — a company called
+   "O'Brien & Sons" in a product-interest array would otherwise end the
+   statement early. */
+const arr = (values: readonly string[] | undefined) =>
+  !values || values.length === 0
+    ? `'{}'::text[]`
+    : `array[${values.map((value) => lit(value)).join(",")}]::text[]`;
+
+/* A nullable jsonb object: null stays null rather than becoming 'null'::jsonb,
+   so "we never worked this out" and "we worked out that there is nothing"
+   stay different answers in the database. */
+const jsonOrNull = (value: unknown) =>
+  value === undefined || value === null ? "NULL" : json(value);
+
+const boolLit = (value: boolean | undefined) => (value ? "true" : "false");
+
 const CHUNK = 100;
 let written = 0;
+
+/**
+ * The columns written, in order. Named here rather than inline so the value
+ * list below can be checked against it before anything is sent.
+ *
+ * Worth the ceremony: this insert now has forty-five columns, the values are
+ * built positionally, and a single missing entry shifts everything after it
+ * one place left. Postgres would accept most of that happily — a summary is
+ * a text column and so is a stage — and the damage would show up weeks later
+ * as a database full of plausible nonsense.
+ */
+const COLUMNS = [
+  "email", "mails", "enquiries", "last_seen", "verdict", "score",
+  "excluded_reason", "signals", "contact_name", "designation", "company",
+  "phone", "country_code", "country_confidence", "country_clues",
+  "country_conflict", "mailboxes",
+  "stage", "stage_tags", "stage_reason",
+  "first_contact_at", "last_message_at", "last_reply_at",
+  "last_subject", "thread_count", "summary",
+  "website", "company_type", "company_type_evidence",
+  "other_emails", "shared_address",
+  "product_interests", "materials", "certifications", "specifications",
+  "samples", "quotations", "orders", "threads", "next_action",
+  "lead_source", "lead_source_evidence",
+  "opted_out", "opt_out_evidence", "forwarded_from",
+] as const;
 
 for (let index = 0; index < results.length; index += CHUNK) {
   const values = results
     .slice(index, index + CHUNK)
-    .map((row) =>
-      `(${[
+    .map((row) => {
+      const cells = [
         lit(row.email), lit(row.mails), lit(row.enquiries), lit(row.lastSeen),
         lit(row.verdict), lit(row.score), lit(row.excluded), json(row.signals),
         lit(row.name), lit(row.designation), lit(row.company), lit(row.phone),
         lit(row.country), lit(row.countryConfidence), json(row.countryClues),
         lit(row.countryConflict),
         `array[${lit(MAILBOX.toLowerCase())}]::text[]`,
-      ].join(",")})`,
-    )
+
+        /* The trade pass. Same order as the column list below; keep the two
+           in step or Postgres will happily put a summary in a date column. */
+        lit(row.stage), arr(row.stageTags), lit(row.stageReason),
+        lit(row.firstContactAt), lit(row.lastMessageAt), lit(row.lastReplyAt),
+        lit(row.lastSubject), lit(row.threadCount), lit(row.tradeSummary),
+        lit(row.website), lit(row.companyType), lit(row.companyTypeEvidence),
+        arr(row.otherEmails), boolLit(row.sharedAddress),
+        arr(row.productInterests), arr(row.materials),
+        arr(row.certifications), arr(row.specifications),
+        json(row.samples), json(row.quotations), json(row.orders),
+        json(row.threads), jsonOrNull(row.nextAction),
+        lit(row.leadSource), lit(row.leadSourceEvidence),
+        boolLit(row.optedOut), jsonOrNull(row.optOutEvidence),
+        jsonOrNull(row.forwardedFrom),
+      ];
+
+      if (cells.length !== COLUMNS.length) {
+        throw new Error(
+          `Store would write ${cells.length} values into ${COLUMNS.length} columns. ` +
+            `The value list and COLUMNS have drifted apart; fix them together.`,
+        );
+      }
+
+      return `(${cells.join(",")})`;
+    })
     .join(",\n    ");
 
   /* Upsert on email, and keep whichever side knows more. A Gmail scan has
@@ -747,10 +874,7 @@ for (let index = 0; index < results.length; index += CHUNK) {
      overwrite on the fields that get extracted. */
   const sql = `
     insert into discovered_senders (
-      email, mails, enquiries, last_seen, verdict, score, excluded_reason,
-      signals, contact_name, designation, company, phone,
-      country_code, country_confidence, country_clues, country_conflict,
-      mailboxes
+      ${COLUMNS.join(", ")}
     ) values
       ${values}
     on conflict (email) do update set
@@ -776,6 +900,93 @@ for (let index = 0; index < results.length; index += CHUNK) {
         select array_agg(distinct m)
         from unnest(discovered_senders.mailboxes || excluded.mailboxes) as m
       ),
+
+      /* The trade pass overwrites rather than coalescing, and the difference
+         from the signature fields above is deliberate. A signature is a fact
+         one message happened to carry, so the run that found it knows more
+         than the run that did not. A stage is a reading of the whole
+         correspondence as this scan saw it: keeping an older "sample sent"
+         because the newer pass said "order received" would pin the buyer to
+         a stage they left. The history is not lost — it is in stage_tags. */
+      stage = excluded.stage,
+      stage_tags = excluded.stage_tags,
+      stage_reason = excluded.stage_reason,
+      first_contact_at = least(
+        discovered_senders.first_contact_at, excluded.first_contact_at
+      ),
+      last_message_at = greatest(
+        discovered_senders.last_message_at, excluded.last_message_at
+      ),
+      last_reply_at = greatest(
+        discovered_senders.last_reply_at, excluded.last_reply_at
+      ),
+      last_subject = coalesce(excluded.last_subject, discovered_senders.last_subject),
+      thread_count = greatest(discovered_senders.thread_count, excluded.thread_count),
+      summary = coalesce(excluded.summary, discovered_senders.summary),
+      website = coalesce(excluded.website, discovered_senders.website),
+      company_type = coalesce(excluded.company_type, discovered_senders.company_type),
+      company_type_evidence = coalesce(
+        excluded.company_type_evidence, discovered_senders.company_type_evidence
+      ),
+      other_emails = (
+        select coalesce(array_agg(distinct e), '{}')
+        from unnest(discovered_senders.other_emails || excluded.other_emails) as e
+      ),
+      shared_address = excluded.shared_address,
+
+      /* Interests accumulate across mailboxes. A buyer who discussed towels
+         with one merchandiser and bed linen with another is interested in
+         both, and whichever mailbox is scanned second must not erase the
+         first one's finding. */
+      product_interests = (
+        select coalesce(array_agg(distinct i), '{}')
+        from unnest(discovered_senders.product_interests || excluded.product_interests) as i
+      ),
+      materials = (
+        select coalesce(array_agg(distinct m2), '{}')
+        from unnest(discovered_senders.materials || excluded.materials) as m2
+      ),
+      certifications = (
+        select coalesce(array_agg(distinct c), '{}')
+        from unnest(discovered_senders.certifications || excluded.certifications) as c
+      ),
+      specifications = (
+        select coalesce(array_agg(distinct s), '{}')
+        from unnest(discovered_senders.specifications || excluded.specifications) as s
+      ),
+
+      /* Activity is replaced by the richer read, not merged: merging two
+         jsonb arrays of events with no stable key duplicates every sample
+         each time a mailbox is rescanned. */
+      samples = case
+        when jsonb_array_length(excluded.samples) >= jsonb_array_length(discovered_senders.samples)
+        then excluded.samples else discovered_senders.samples end,
+      quotations = case
+        when jsonb_array_length(excluded.quotations) >= jsonb_array_length(discovered_senders.quotations)
+        then excluded.quotations else discovered_senders.quotations end,
+      orders = case
+        when jsonb_array_length(excluded.orders) >= jsonb_array_length(discovered_senders.orders)
+        then excluded.orders else discovered_senders.orders end,
+      threads = case
+        when jsonb_array_length(excluded.threads) >= jsonb_array_length(discovered_senders.threads)
+        then excluded.threads else discovered_senders.threads end,
+      next_action = coalesce(excluded.next_action, discovered_senders.next_action),
+
+      lead_source = coalesce(excluded.lead_source, discovered_senders.lead_source),
+      lead_source_evidence = coalesce(
+        excluded.lead_source_evidence, discovered_senders.lead_source_evidence
+      ),
+
+      /* An opt-out is one-way. Once someone has asked us to stop, a later
+         scan of a mailbox that never saw them say it must not clear the
+         flag — that is the one field here where being wrong means mailing
+         somebody who told us not to. */
+      opted_out = discovered_senders.opted_out or excluded.opted_out,
+      opt_out_evidence = coalesce(
+        discovered_senders.opt_out_evidence, excluded.opt_out_evidence
+      ),
+      forwarded_from = coalesce(excluded.forwarded_from, discovered_senders.forwarded_from),
+
       scanned_at = now()
   `;
 

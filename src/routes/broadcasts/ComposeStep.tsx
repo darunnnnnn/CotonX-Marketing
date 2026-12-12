@@ -4,12 +4,20 @@ import { Card } from "../../components/ui/Card";
 import { Button } from "../../components/ui/Button";
 import { Badge } from "../../components/ui/Badge";
 import {
-  MERGE_TAGS,
   extractLinks,
-  mergeValues,
   fillTags,
   unknownTags,
+  usedTags,
 } from "../../lib/campaign/broadcast";
+import { exampleFields, fieldCoverage, resolveFields } from "../../lib/campaign/mergeFields";
+import type { MergeSource } from "../../lib/campaign/mergeFields";
+import { FieldPicker } from "./FieldPicker";
+
+import { EmailBuilder } from "./builder/EmailBuilder";
+import { asDocument, emptyDocument } from "../../lib/email/blocks";
+import type { EmailDocument } from "../../lib/email/blocks";
+import { documentText, renderDocument } from "../../lib/email/render";
+import { sendTestEmail } from "../../lib/sending/serverSend";
 import type { Audience } from "../../lib/campaign/audience";
 import type { Broadcast } from "../../lib/domain/types";
 
@@ -31,9 +39,46 @@ export function ComposeStep({ broadcast, audience, onChange, onBack, onNext }: P
   const recipients = audience.recipients;
   const sample = recipients[previewIndex % Math.max(recipients.length, 1)];
 
+  const senderDetails = {
+    fromName: broadcast.fromName,
+    fromEmail: broadcast.fromEmail,
+    replyTo: broadcast.replyTo,
+  };
+
   const values = sample
-    ? mergeValues(sample.contact, sample.company)
-    : Object.fromEntries(MERGE_TAGS.map((tag) => [tag.tag, tag.example]));
+    ? resolveFields({
+        contact: sample.contact,
+        company: sample.company,
+        intelligence: sample.intelligence,
+        sender: senderDetails,
+      })
+    : exampleFields();
+
+  /* A designed broadcast keeps its text in blocks, so the tag warnings below
+     have to scan the document rather than `body` — which on a design is the
+     generated plain-text part and would double-count every tag.
+
+     Declared here, above everything that reads it. */
+  const design = asDocument(broadcast.design);
+  const scanned = design
+    ? { subject: broadcast.subject, body: documentText(design), preheader: broadcast.preheader }
+    : broadcast;
+
+  /* Coverage across the whole audience, not just the previewed recipient.
+     A personalised line that works for the buyer on screen and falls back
+     for eight thousand others is the failure this is here to catch, and it
+     is invisible from flipping through recipients one at a time. */
+  const coverage = fieldCoverage(
+    usedTags(scanned),
+    recipients.map(
+      (row): MergeSource => ({
+        contact: row.contact,
+        company: row.company,
+        intelligence: row.intelligence,
+        sender: senderDetails,
+      }),
+    ),
+  ).filter((entry) => entry.total > 0 && entry.filled < entry.total);
 
   const preview = {
     subject: fillTags(broadcast.subject, values) || "(no subject yet)",
@@ -41,7 +86,7 @@ export function ComposeStep({ broadcast, audience, onChange, onBack, onNext }: P
     preheader: broadcast.preheader ? fillTags(broadcast.preheader, values) : undefined,
   };
 
-  const missing = unknownTags(broadcast);
+  const missing = unknownTags(scanned);
   const links = extractLinks(broadcast.body);
 
   /**
@@ -72,7 +117,10 @@ export function ComposeStep({ broadcast, audience, onChange, onBack, onNext }: P
   };
 
   return (
-    <div className="split">
+    /* The designer needs the whole width — it already is the preview, and the
+       side-by-side layout would leave it a half-width column with three panes
+       in it. A plain-text broadcast keeps the original two columns. */
+    <div className={design ? "stack" : "split"}>
       <div className="stack">
         <Card title="The message">
           <div className="field-stack">
@@ -171,32 +219,95 @@ export function ComposeStep({ broadcast, audience, onChange, onBack, onNext }: P
             </div>
 
             <div className="field">
-              <label className="field__label" htmlFor="bc-body">
-                Message
-              </label>
-              <div className="tag-bar">
-                <span className="field__hint">Insert:</span>
-                {MERGE_TAGS.map((tag) => (
+              <div className="row-between" style={{ marginBottom: "var(--s-2)" }}>
+                <label className="field__label" htmlFor="bc-body">
+                  Message
+                </label>
+                <span className="ctl__group">
                   <button
-                    key={tag.tag}
                     type="button"
-                    className="tag-btn"
-                    onClick={() => insertTag(tag.tag)}
-                    title={`Inserts the ${tag.label.toLowerCase()}, e.g. ${tag.example}`}
+                    className={design ? "ctl__seg" : "ctl__seg is-on"}
+                    aria-pressed={!design}
+                    onClick={() => {
+                      if (!design) return;
+                      const ok = window.confirm(
+                        "Switch to plain text? What sends will be the text box, not the design.",
+                      );
+                      if (ok) onChange({ design: undefined });
+                    }}
                   >
-                    {tag.label}
+                    Plain text
                   </button>
-                ))}
+                  <button
+                    type="button"
+                    className={design ? "ctl__seg is-on" : "ctl__seg"}
+                    aria-pressed={Boolean(design)}
+                    onClick={() => {
+                      if (!design) onChange({ design: emptyDocument() });
+                    }}
+                  >
+                    Designed
+                  </button>
+                </span>
               </div>
-              <textarea
-                id="bc-body"
-                ref={bodyRef}
-                className="field__textarea"
-                placeholder={"Hi {{first_name}},\n\nI am writing from Cotonex…"}
-                value={broadcast.body}
-                onChange={(event) => onChange({ body: event.target.value })}
-              />
+
+              {design ? (
+                <EmailBuilder
+                  document={design}
+                  values={sample ? values : undefined}
+                  onChange={(next: EmailDocument) => {
+                    /* The plain-text part is regenerated on every edit, so
+                       `body` can never drift from the blocks and the text
+                       alternative is always the message that was designed. */
+                    onChange({ design: next, body: renderDocument(next).text });
+                  }}
+                  onSendTest={
+                    broadcast.id ? (to) => sendTestEmail(broadcast.id, to) : undefined
+                  }
+                  subject={broadcast.subject}
+                  onApplyTemplate={(next, template) =>
+                    /* A template's subject is a suggestion: it fills an empty
+                       subject line and never overwrites one already written. */
+                    onChange({
+                      design: next,
+                      body: renderDocument(next).text,
+                      ...(!broadcast.subject.trim() && template.subject
+                        ? { subject: template.subject }
+                        : {}),
+                    })
+                  }
+                />
+              ) : (
+                <>
+                  <FieldPicker values={sample ? values : undefined} onInsert={insertTag} />
+                  <textarea
+                    id="bc-body"
+                    ref={bodyRef}
+                    className="field__textarea"
+                    placeholder={"Hi {{first_name}},\n\nI am writing from Cotonex…"}
+                    value={broadcast.body}
+                    onChange={(event) => onChange({ body: event.target.value })}
+                  />
+                </>
+              )}
             </div>
+
+            {coverage.length > 0 && (
+              <div className="notice notice--warn">
+                <span>
+                  <strong>Not every buyer has these.</strong>{" "}
+                  {coverage
+                    .map(
+                      (entry) =>
+                        `${entry.label}: ${entry.filled.toLocaleString()} of ` +
+                        `${entry.total.toLocaleString()}` +
+                        (entry.fallback ? ` (the rest get “${entry.fallback}”)` : " (the rest get nothing)"),
+                    )
+                    .join("; ")}
+                  .
+                </span>
+              </div>
+            )}
 
             {missing.length > 0 && (
               <div className="notice notice--warn">
@@ -222,7 +333,7 @@ export function ComposeStep({ broadcast, audience, onChange, onBack, onNext }: P
         </div>
       </div>
 
-      <div className="stack">
+      <div className="stack" hidden={Boolean(design)}>
         <Card
           title="Preview"
           action={

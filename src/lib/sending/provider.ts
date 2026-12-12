@@ -16,6 +16,8 @@ export type SendRequest = {
   toName?: string;
   subject: string;
   body: string;
+  /** The HTML part, when there is one. Plain-text-only sends omit it. */
+  html?: string;
   attachments: string[];
   channel: Channel;
   /** Round-trips through the provider so webhooks can be matched to a send. */

@@ -9,6 +9,7 @@
 
 import { supabase } from "../supabase";
 import type { Verdict } from "../ingestion/types.ts";
+import type { BuyerStage, LeadSource } from "../ingestion/trade.ts";
 import type { Confidence } from "../enrichment/types.ts";
 
 export type DiscoverySignal = {
@@ -39,6 +40,60 @@ export type DiscoveredSender = {
   decidedAt?: string;
   /** Every connected mailbox this sender corresponded with. */
   mailboxes: string[];
+
+  /* ---- the buying relationship, added by the trade pass ----------------- */
+  /* All optional: a row scanned before that pass exists has none of them,
+     and must still load and still export rather than breaking the screen. */
+
+  /** Current position in the buying process. One of the fifteen stages. */
+  stage?: BuyerStage;
+  /** Every stage ever evidenced. History, not the current state. */
+  stageTags?: BuyerStage[];
+  stageReason?: string;
+
+  firstContactAt?: string;
+  lastMessageAt?: string;
+  /** The last time *they* wrote, which is what says a follow-up is overdue. */
+  lastReplyAt?: string;
+  lastSubject?: string;
+  threadCount?: number;
+  summary?: string;
+
+  website?: string;
+  city?: string;
+  address?: string;
+  whatsapp?: string;
+  companyType?: string;
+  otherEmails?: string[];
+  /** info@ and the like: a company, not a person. */
+  sharedAddress?: boolean;
+
+  productInterests?: string[];
+  materials?: string[];
+  certifications?: string[];
+  specifications?: string[];
+
+  samples?: unknown[];
+  quotations?: unknown[];
+  orders?: unknown[];
+  threads?: unknown[];
+  nextAction?: { owner?: string; what?: string; dueAt?: string };
+
+  leadSource?: LeadSource;
+  leadSourceEvidence?: string;
+
+  /** They asked us to stop. Absolute. */
+  optedOut?: boolean;
+  optOutEvidence?: { subject?: string; date?: string };
+
+  /** The real buyer, recovered from a form notification. */
+  forwardedFrom?: {
+    name?: string;
+    email?: string;
+    phone?: string;
+    company?: string;
+    country?: string;
+  };
 };
 
 /** One connected mailbox, and how much it found. */
@@ -109,6 +164,7 @@ interface SenderQueryBuilder extends PromiseLike<QueryResult> {
   is(column: string, value: unknown): SenderQueryBuilder;
   not(column: string, operator: string, value: unknown): SenderQueryBuilder;
   contains(column: string, value: unknown): SenderQueryBuilder;
+  in(column: string, values: readonly unknown[]): SenderQueryBuilder;
   or(filters: string): SenderQueryBuilder;
   order(column: string, options?: { ascending?: boolean }): SenderQueryBuilder;
   range(from: number, to: number): PromiseLike<QueryResult>;
@@ -124,6 +180,16 @@ const sendersTable = () =>
 
 const text = (value: unknown): string | undefined =>
   typeof value === "string" && value.length > 0 ? value : undefined;
+
+/** A text[] column, as an array that is always safe to map over. */
+const strings = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+
+/** A jsonb array column. Shape is checked where it is read, not here. */
+const rows = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
 const toSender = (row: Row): DiscoveredSender => ({
   id: String(row.id),
@@ -146,6 +212,55 @@ const toSender = (row: Row): DiscoveredSender => ({
   decision: text(row.decision) as DiscoveredSender["decision"],
   decidedAt: text(row.decided_at),
   mailboxes: Array.isArray(row.mailboxes) ? (row.mailboxes as string[]) : [],
+
+  /* The trade pass. Every one of these is absent on a row written before
+     the migration, and `strings`/`rows` return [] rather than undefined so
+     a caller never has to guard a `.map`. */
+  stage: text(row.stage) as BuyerStage | undefined,
+  stageTags: strings(row.stage_tags) as BuyerStage[],
+  stageReason: text(row.stage_reason),
+
+  firstContactAt: text(row.first_contact_at),
+  lastMessageAt: text(row.last_message_at),
+  lastReplyAt: text(row.last_reply_at),
+  lastSubject: text(row.last_subject),
+  threadCount: row.thread_count === null || row.thread_count === undefined
+    ? undefined
+    : Number(row.thread_count),
+  summary: text(row.summary),
+
+  website: text(row.website),
+  city: text(row.city),
+  address: text(row.address),
+  whatsapp: text(row.whatsapp),
+  companyType: text(row.company_type),
+  otherEmails: strings(row.other_emails),
+  sharedAddress: row.shared_address === true,
+
+  productInterests: strings(row.product_interests),
+  materials: strings(row.materials),
+  certifications: strings(row.certifications),
+  specifications: strings(row.specifications),
+
+  samples: rows(row.samples),
+  quotations: rows(row.quotations),
+  orders: rows(row.orders),
+  threads: rows(row.threads),
+  nextAction: isObject(row.next_action)
+    ? (row.next_action as DiscoveredSender["nextAction"])
+    : undefined,
+
+  leadSource: text(row.lead_source) as LeadSource | undefined,
+  leadSourceEvidence: text(row.lead_source_evidence),
+
+  optedOut: row.opted_out === true,
+  optOutEvidence: isObject(row.opt_out_evidence)
+    ? (row.opt_out_evidence as DiscoveredSender["optOutEvidence"])
+    : undefined,
+
+  forwardedFrom: isObject(row.forwarded_from)
+    ? (row.forwarded_from as DiscoveredSender["forwardedFrom"])
+    : undefined,
 });
 
 /**
@@ -228,6 +343,20 @@ export type SenderQuery = {
   mailbox?: string;
   search?: string;
   undecidedOnly?: boolean;
+  /** One of the fifteen buying stages, "all", or "__none" for un-analysed. */
+  stage?: BuyerStage | "all" | "__none";
+  /** Only senders interested in this product category. */
+  interest?: string;
+  /**
+   * Hide anyone who asked not to be contacted.
+   *
+   * Not the default, and deliberately so. The requirement says to keep an
+   * opted-out buyer in the database and flag them, not to delete them — the
+   * record is still history worth having. It is the *campaign* that must
+   * never touch them, and that is enforced where a send is built, not by
+   * hiding the row from the person reading the database.
+   */
+  contactableOnly?: boolean;
   limit?: number;
   offset?: number;
 };
@@ -260,6 +389,12 @@ export async function listDiscoveredSenders(query: SenderQuery = {}): Promise<Se
   if (query.verdict && query.verdict !== "all") builder = builder.eq("verdict", query.verdict);
   if (query.undecidedOnly) builder = builder.is("decision", null);
   if (query.mailbox) builder = builder.contains("mailboxes", [query.mailbox]);
+
+  if (query.stage === "__none") builder = builder.is("stage", null);
+  else if (query.stage && query.stage !== "all") builder = builder.eq("stage", query.stage);
+
+  if (query.interest) builder = builder.contains("product_interests", [query.interest]);
+  if (query.contactableOnly) builder = builder.eq("opted_out", false);
 
   if (query.country === "__none") builder = builder.is("country_code", null);
   else if (query.country && query.country !== "all") {
@@ -366,6 +501,74 @@ export async function discoveryCountries(mailbox?: string): Promise<CountryCount
     .filter((row) => row.code.length > 0);
 }
 
+export type StageCount = { stage: BuyerStage; senders: number };
+
+/**
+ * Senders per buying stage, counted by the database.
+ *
+ * Same shape and same reasoning as `discoveryCountries`: the filter has to
+ * offer every stage in the table, not only the ones on the page, and
+ * PostgREST will not group. Returns nothing if the function has not been
+ * created yet, and the caller falls back to counting what it has.
+ */
+export async function discoveryStages(mailbox?: string): Promise<StageCount[]> {
+  const client = supabase as unknown as {
+    rpc(
+      name: string,
+      args: Record<string, unknown>,
+    ): PromiseLike<{ data: unknown; error: { message: string } | null }>;
+  };
+
+  const { data, error } = await client.rpc("discovery_stages", {
+    p_mailbox: mailbox ?? null,
+  });
+
+  if (error || !Array.isArray(data)) return [];
+
+  return (data as Row[])
+    .map((row) => ({ stage: String(row.stage) as BuyerStage, senders: Number(row.senders ?? 0) }))
+    .filter((row) => row.stage.length > 0);
+}
+
+/* ---------------------------------------------------------- exporting -- */
+
+/** How far an export has got, so a thirty-thousand-row read can be watched. */
+export type ExportProgress = { read: number; total: number };
+
+/**
+ * Every sender matching a query, read in pages.
+ *
+ * PostgREST caps a response at a thousand rows, so "give me the whole
+ * database" is necessarily a loop, and at thirty-eight thousand senders it is
+ * a loop that takes long enough to need a progress callback — the first
+ * version of the discovery screen fetched the table in one go and read as a
+ * hang, which is the mistake this avoids repeating.
+ *
+ * The page size is the server's own limit rather than something larger,
+ * because asking for more does not get more; it gets a silently truncated
+ * page, which is how an export quietly loses rows.
+ */
+export async function readAllSenders(
+  query: SenderQuery = {},
+  onProgress?: (progress: ExportProgress) => void,
+): Promise<DiscoveredSender[]> {
+  const PAGE = 1000;
+  const collected: DiscoveredSender[] = [];
+
+  for (let offset = 0; ; offset += PAGE) {
+    const page = await listDiscoveredSenders({ ...query, limit: PAGE, offset });
+    collected.push(...page.rows);
+
+    onProgress?.({ read: collected.length, total: page.total });
+
+    /* Stop on a short page as well as on the count: if a row is deleted
+       mid-read the count moves, and trusting it alone loops forever. */
+    if (page.rows.length < PAGE || collected.length >= page.total) break;
+  }
+
+  return collected;
+}
+
 /**
  * Records a human decision. The timestamp is set here rather than defaulted in
  * the table so that clearing a decision also clears its timestamp — the CHECK
@@ -384,6 +587,48 @@ export async function decideSender(
     .eq("id", id);
 
   if (error) throw new Error(`decideSender: ${error.message}`);
+}
+
+/**
+ * What the scan knows about a given set of addresses, for a send.
+ *
+ * Keyed by lower-cased address rather than by id, because the caller has
+ * contacts and a contact has no pointer back to the discovered row it came
+ * from — the address is the only thing the two sides share.
+ *
+ * Fetched in chunks: PostgREST puts the whole `in` list in the URL, and an
+ * audience of nine thousand addresses in one query exceeds what the server
+ * will accept. Chunking here rather than at the call site means no caller has
+ * to know that.
+ */
+export async function loadIntelligence(
+  emails: string[],
+): Promise<Map<string, DiscoveredSender>> {
+  const found = new Map<string, DiscoveredSender>();
+
+  const unique = [...new Set(emails.map((email) => email.toLowerCase().trim()).filter(Boolean))];
+  const CHUNK = 200;
+
+  for (let offset = 0; offset < unique.length; offset += CHUNK) {
+    const batch = unique.slice(offset, offset + CHUNK);
+    const { data, error } = await sendersTable().select("*").in("email", batch);
+
+    /* A failure here must not stop a send. The message still goes out, with
+       the fields this would have filled falling back — which is exactly what
+       happens for a contact the scan never saw, and is a great deal better
+       than a broadcast that aborts because a lookup timed out. */
+    if (error) {
+      console.warn(`loadIntelligence: ${error.message}`);
+      continue;
+    }
+
+    for (const row of (data as Row[] | null) ?? []) {
+      const sender = toSender(row);
+      found.set(sender.email.toLowerCase(), sender);
+    }
+  }
+
+  return found;
 }
 
 /** A scan that has not finished: still reading, still sorting, or stalled. */
