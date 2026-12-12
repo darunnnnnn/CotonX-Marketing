@@ -13,7 +13,7 @@ import { readFileSync } from "node:fs";
 const DB_REF = readFileSync("secrets/marketing-db-ref", "utf8").trim();
 const DB_KEY = readFileSync("secrets/erp-service-key", "utf8").trim();
 
-const res = await fetch(`https://${DB_REF}.supabase.co/rest/v1/marketing_marketing_gemini_spend?select=*`, {
+const res = await fetch(`https://${DB_REF}.supabase.co/rest/v1/marketing_gemini_spend?select=*`, {
   headers: { apikey: DB_KEY, Authorization: `Bearer ${DB_KEY}` },
 });
 const rows = (await res.json()) as {
